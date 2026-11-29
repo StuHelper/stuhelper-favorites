@@ -24,6 +24,9 @@ type activityDelta struct {
 
 // Lock all buckets in protocol order, then persist their snapshots and envelopes together.
 func (t *transaction) changeActivities(changes []activityDelta, at time.Time) error {
+	if len(changes) > 0 {
+		t.metricsChanged = true
+	}
 	day := m.ActivityDate(at)
 	ids := make([]string, len(changes))
 	kinds := make([]string, len(changes))
