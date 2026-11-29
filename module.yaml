@@ -69,4 +69,5 @@ scenario_tests:
     - closure_test.go#TestClosureDeletesCollectionsAtomicallyAndPreventsResurrection
   FAV-UI-01:
     - activity_totals_test.go#TestUIDirectoryAllTimeDailyNet
+    - activity_totals_test.go#TestCommittedFavoriteChangesDirectoryRevision
     - activity_totals_test.go#TestActivityWindowAtBeijingMidnight

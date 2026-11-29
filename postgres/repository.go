@@ -11,6 +11,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -40,14 +41,21 @@ func (e *Error) Error() string {
 }
 func (e *Error) Unwrap() error { return f.ErrUnavailable }
 
-type Repository struct{ DB *sql.DB }
+type Repository struct {
+	DB       *sql.DB
+	revision atomic.Uint64
+}
 
 func (r *Repository) readyDB() bool { return r != nil && r.DB != nil }
 
+// DirectoryRevision changes before a committed local mutation returns.
+func (r *Repository) DirectoryRevision() uint64 { return r.revision.Load() }
+
 type transaction struct {
-	ctx   context.Context
-	tx    *sql.Tx
-	owner string
+	metricsChanged bool
+	ctx            context.Context
+	tx             *sql.Tx
+	owner          string
 }
 
 func validText(s string, max int) bool {
@@ -175,10 +183,15 @@ func (r *Repository) Transaction(ctx context.Context, owner string, run func(f.T
 	if _, e = tx.ExecContext(ctx, `INSERT INTO favorites.folders(owner_key,id,name,is_default,revision) SELECT $1,gen_random_uuid()::text,'',true,1 WHERE NOT EXISTS(SELECT 1 FROM favorites.folders WHERE owner_key=$1 AND is_default)`, owner); e != nil {
 		return safeOp("folders.ensure_default", e)
 	}
-	if e = run(&transaction{ctx, tx, owner}); e != nil {
+	work := &transaction{ctx: ctx, tx: tx, owner: owner}
+	if e = run(work); e != nil {
 		return e
 	}
-	return safeOp("tx.commit", tx.Commit())
+	err := safeOp("tx.commit", tx.Commit())
+	if work.metricsChanged && err == nil {
+		r.revision.Add(1)
+	}
+	return err
 }
 func (t *transaction) Replay(key string) (string, json.RawMessage, error) {
 	var h string
