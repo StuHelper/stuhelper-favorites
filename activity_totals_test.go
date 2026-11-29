@@ -64,3 +64,26 @@ func TestActivityWindowAtBeijingMidnight(t *testing.T) {
 		t.Fatal("Beijing dates must be clamped independently", rows, err)
 	}
 }
+
+func TestCommittedFavoriteChangesDirectoryRevision(t *testing.T) {
+	x := setup(t)
+	revision, ok := x.s.Repo.(interface{ DirectoryRevision() uint64 })
+	if !ok {
+		t.Fatal("no committed activity revision")
+	}
+	before := revision.DirectoryRevision()
+	item, e := x.s.Add(t.Context(), "owner", "add", f.Add{Kind: "course", TargetID: "course"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	added := revision.DirectoryRevision()
+	if added == before {
+		t.Fatal("add kept old revision")
+	}
+	if _, e = x.s.DirectoryActivitySnapshot(t.Context(), "course"); e != nil || revision.DirectoryRevision() != added {
+		t.Fatal("read changed revision", e)
+	}
+	if _, e = x.s.Remove(t.Context(), "owner", "remove", item.ID, item.Revision); e != nil || revision.DirectoryRevision() == added {
+		t.Fatal("remove kept old revision", e)
+	}
+}
