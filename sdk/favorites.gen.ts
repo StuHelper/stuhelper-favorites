@@ -144,7 +144,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Atomically move up to 100 own favorite items to a target folder in one transaction. Rolls back completely with 404 if the target folder or any item ID is not owned. */
+        /** @description 依请求中的每条期望修订，原子移动最多 100 条本人收藏。目标夹或任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。 */
         post: operations["batchMoveFavorites"];
         delete?: never;
         options?: never;
@@ -161,7 +161,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Atomically remove up to 100 own favorite items in one transaction, coalescing daily activity net changes per canonical target. */
+        /** @description 依请求中的每条期望修订，原子删除最多 100 条本人收藏，并合并同一规范目标的日活动变化。任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。 */
         post: operations["batchRemoveFavorites"];
         delete?: never;
         options?: never;
@@ -293,12 +293,19 @@ export interface components {
             kind: "course" | "teacher" | "resource";
             target_id: string;
         };
+        ItemRevision: {
+            id: string;
+            /** Format: int64 */
+            revision: number;
+        };
         BatchMove: {
-            ids: string[];
+            /** @description 同一收藏的重复条目必须使用相同修订，按一条处理。 */
+            items: components["schemas"]["ItemRevision"][];
             folder_id: string;
         };
         BatchRemove: {
-            ids: string[];
+            /** @description 同一收藏的重复条目必须使用相同修订，按一条处理。 */
+            items: components["schemas"]["ItemRevision"][];
         };
         BatchRemoved: {
             ids: string[];

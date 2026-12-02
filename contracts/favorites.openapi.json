@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "StuHelper Favorites",
-    "version": "0.4.0",
+    "version": "0.5.0",
     "description": "Own favorite receipts and folders. New favorites require current content admission; own reads, moves and removals require login only. Each owner may keep up to 200 folders and 10000 favorite items. Titles are snapshots and do not grant access to public detail. Default folder has an empty name until renamed by its owner; clients localize the default label. POST requests require Content-Type application/json. Missing or unsupported media types return 400."
   },
   "security": [
@@ -1091,7 +1091,7 @@
     "/api/v1/favorites/items/batch-move": {
       "post": {
         "operationId": "batchMoveFavorites",
-        "description": "Atomically move up to 100 own favorite items to a target folder in one transaction. Rolls back completely with 404 if the target folder or any item ID is not owned.",
+        "description": "依请求中的每条期望修订，原子移动最多 100 条本人收藏。目标夹或任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -1191,7 +1191,7 @@
     "/api/v1/favorites/items/batch-remove": {
       "post": {
         "operationId": "batchRemoveFavorites",
-        "description": "Atomically remove up to 100 own favorite items in one transaction, coalescing daily activity net changes per canonical target.",
+        "description": "依请求中的每条期望修订，原子删除最多 100 条本人收藏，并合并同一规范目标的日活动变化。任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -1816,18 +1816,37 @@
           "target_id"
         ]
       },
+      "ItemRevision": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "revision"
+        ]
+      },
       "BatchMove": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "ids": {
+          "items": {
             "type": "array",
             "minItems": 1,
             "maxItems": 100,
+            "description": "同一收藏的重复条目必须使用相同修订，按一条处理。",
             "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200
+              "$ref": "#/components/schemas/ItemRevision"
             }
           },
           "folder_id": {
@@ -1837,7 +1856,7 @@
           }
         },
         "required": [
-          "ids",
+          "items",
           "folder_id"
         ]
       },
@@ -1845,19 +1864,18 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "ids": {
+          "items": {
             "type": "array",
             "minItems": 1,
             "maxItems": 100,
+            "description": "同一收藏的重复条目必须使用相同修订，按一条处理。",
             "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200
+              "$ref": "#/components/schemas/ItemRevision"
             }
           }
         },
         "required": [
-          "ids"
+          "items"
         ]
       },
       "BatchRemoved": {

@@ -24,7 +24,9 @@ HTTP 接口见 [OpenAPI](contracts/favorites.openapi.json)，Go 与 TypeScript S
 
 `POST /api/v1/favorites/targets/set` 可按目标添加或移动收藏，省略收藏夹表示使用默认夹。`POST /api/v1/favorites/targets/remove` 按种类和规范目标 ID 幂等取消，目标未收藏时返回 `removed=false`。
 
-个人中心可通过 `/items/{id}/move` 移动单条收藏，或用 `/items/batch-move` 和 `/items/batch-remove` 原子处理最多 100 条。普通收藏夹删除时，收藏原子移入默认夹并增加修订。默认上限为每账号 200 个收藏夹和 10000 条收藏，超过上限返回 409。
+单条收藏可由 `/items/{id}/move` 移动。批量移动和删除通过 `/items/batch-move` 和 `/items/batch-remove` 原子处理最多 100 条。每条提交收藏 ID 和期望修订。任一修订过期，整批返回 409 `revision_conflict`。
+
+普通收藏夹删除时，收藏原子移入默认夹并增加修订。默认上限为每账号 200 个收藏夹和 10000 条收藏，超过上限返回 409。
 
 收藏夹名称去除首尾 Unicode 空白并做 NFC 归一化，允许 1 至 20 个 Unicode 码点，拒绝控制字符与不可见格式字符。名称区分大小写，同账号内唯一。
 

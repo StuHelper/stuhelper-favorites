@@ -236,13 +236,16 @@ type AddKind string
 
 // BatchMove defines model for BatchMove.
 type BatchMove struct {
-	FolderId string   `json:"folder_id"`
-	Ids      []string `json:"ids"`
+	FolderId string `json:"folder_id"`
+
+	// Items 同一收藏的重复条目必须使用相同修订，按一条处理。
+	Items []ItemRevision `json:"items"`
 }
 
 // BatchRemove defines model for BatchRemove.
 type BatchRemove struct {
-	Ids []string `json:"ids"`
+	// Items 同一收藏的重复条目必须使用相同修订，按一条处理。
+	Items []ItemRevision `json:"items"`
 }
 
 // BatchRemoved defines model for BatchRemoved.
@@ -327,6 +330,12 @@ type Item struct {
 
 // ItemKind defines model for Item.Kind.
 type ItemKind string
+
+// ItemRevision defines model for ItemRevision.
+type ItemRevision struct {
+	Id       string `json:"id"`
+	Revision int64  `json:"revision"`
+}
 
 // Items defines model for Items.
 type Items struct {
@@ -625,25 +634,25 @@ type ClientInterface interface {
 	// BatchMoveFavoritesWithBody performs a POST /api/v1/favorites/items/batch-move (the `BatchMoveFavorites` operationId) request,
 	// with any type of body and a specified content type.
 	//
-	// Atomically move up to 100 own favorite items to a target folder in one transaction. Rolls back completely with 404 if the target folder or any item ID is not owned.
+	// 依请求中的每条期望修订，原子移动最多 100 条本人收藏。目标夹或任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 	BatchMoveFavoritesWithBody(ctx context.Context, params *BatchMoveFavoritesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// BatchMoveFavorites performs a POST /api/v1/favorites/items/batch-move (the `BatchMoveFavorites` operationId) request.
 	// Takes a body of the `application/json` content type.
 	//
-	// Atomically move up to 100 own favorite items to a target folder in one transaction. Rolls back completely with 404 if the target folder or any item ID is not owned.
+	// 依请求中的每条期望修订，原子移动最多 100 条本人收藏。目标夹或任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 	BatchMoveFavorites(ctx context.Context, params *BatchMoveFavoritesParams, body BatchMoveFavoritesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// BatchRemoveFavoritesWithBody performs a POST /api/v1/favorites/items/batch-remove (the `BatchRemoveFavorites` operationId) request,
 	// with any type of body and a specified content type.
 	//
-	// Atomically remove up to 100 own favorite items in one transaction, coalescing daily activity net changes per canonical target.
+	// 依请求中的每条期望修订，原子删除最多 100 条本人收藏，并合并同一规范目标的日活动变化。任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 	BatchRemoveFavoritesWithBody(ctx context.Context, params *BatchRemoveFavoritesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// BatchRemoveFavorites performs a POST /api/v1/favorites/items/batch-remove (the `BatchRemoveFavorites` operationId) request.
 	// Takes a body of the `application/json` content type.
 	//
-	// Atomically remove up to 100 own favorite items in one transaction, coalescing daily activity net changes per canonical target.
+	// 依请求中的每条期望修订，原子删除最多 100 条本人收藏，并合并同一规范目标的日活动变化。任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 	BatchRemoveFavorites(ctx context.Context, params *BatchRemoveFavoritesParams, body BatchRemoveFavoritesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// MoveFavoriteWithBody performs a POST /api/v1/favorites/items/{id}/move (the `MoveFavorite` operationId) request,
@@ -850,7 +859,7 @@ func (c *Client) AddFavorite(ctx context.Context, params *AddFavoriteParams, bod
 // BatchMoveFavoritesWithBody performs a POST /api/v1/favorites/items/batch-move (the `BatchMoveFavorites` operationId) request,
 // with any type of body and a specified content type.
 //
-// Atomically move up to 100 own favorite items to a target folder in one transaction. Rolls back completely with 404 if the target folder or any item ID is not owned.
+// 依请求中的每条期望修订，原子移动最多 100 条本人收藏。目标夹或任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 func (c *Client) BatchMoveFavoritesWithBody(ctx context.Context, params *BatchMoveFavoritesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewBatchMoveFavoritesRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
@@ -866,7 +875,7 @@ func (c *Client) BatchMoveFavoritesWithBody(ctx context.Context, params *BatchMo
 // BatchMoveFavorites performs a POST /api/v1/favorites/items/batch-move (the `BatchMoveFavorites` operationId) request.
 // Takes a body of the `application/json` content type.
 //
-// Atomically move up to 100 own favorite items to a target folder in one transaction. Rolls back completely with 404 if the target folder or any item ID is not owned.
+// 依请求中的每条期望修订，原子移动最多 100 条本人收藏。目标夹或任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 func (c *Client) BatchMoveFavorites(ctx context.Context, params *BatchMoveFavoritesParams, body BatchMoveFavoritesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewBatchMoveFavoritesRequest(c.Server, params, body)
 	if err != nil {
@@ -882,7 +891,7 @@ func (c *Client) BatchMoveFavorites(ctx context.Context, params *BatchMoveFavori
 // BatchRemoveFavoritesWithBody performs a POST /api/v1/favorites/items/batch-remove (the `BatchRemoveFavorites` operationId) request,
 // with any type of body and a specified content type.
 //
-// Atomically remove up to 100 own favorite items in one transaction, coalescing daily activity net changes per canonical target.
+// 依请求中的每条期望修订，原子删除最多 100 条本人收藏，并合并同一规范目标的日活动变化。任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 func (c *Client) BatchRemoveFavoritesWithBody(ctx context.Context, params *BatchRemoveFavoritesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewBatchRemoveFavoritesRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
@@ -898,7 +907,7 @@ func (c *Client) BatchRemoveFavoritesWithBody(ctx context.Context, params *Batch
 // BatchRemoveFavorites performs a POST /api/v1/favorites/items/batch-remove (the `BatchRemoveFavorites` operationId) request.
 // Takes a body of the `application/json` content type.
 //
-// Atomically remove up to 100 own favorite items in one transaction, coalescing daily activity net changes per canonical target.
+// 依请求中的每条期望修订，原子删除最多 100 条本人收藏，并合并同一规范目标的日活动变化。任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 func (c *Client) BatchRemoveFavorites(ctx context.Context, params *BatchRemoveFavoritesParams, body BatchRemoveFavoritesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewBatchRemoveFavoritesRequest(c.Server, params, body)
 	if err != nil {
@@ -2039,7 +2048,7 @@ type ClientWithResponsesInterface interface {
 	// BatchMoveFavoritesWithBodyWithResponse performs a POST /api/v1/favorites/items/batch-move (the `BatchMoveFavorites` operationId) request,
 	// with any type of body and a specified content type.
 	//
-	// Atomically move up to 100 own favorite items to a target folder in one transaction. Rolls back completely with 404 if the target folder or any item ID is not owned.
+	// 依请求中的每条期望修订，原子移动最多 100 条本人收藏。目标夹或任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	BatchMoveFavoritesWithBodyWithResponse(ctx context.Context, params *BatchMoveFavoritesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BatchMoveFavoritesResponse, error)
@@ -2047,13 +2056,13 @@ type ClientWithResponsesInterface interface {
 	// BatchMoveFavoritesWithResponse performs a POST /api/v1/favorites/items/batch-move (the `BatchMoveFavorites` operationId) request.
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Atomically move up to 100 own favorite items to a target folder in one transaction. Rolls back completely with 404 if the target folder or any item ID is not owned.
+	// 依请求中的每条期望修订，原子移动最多 100 条本人收藏。目标夹或任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 	BatchMoveFavoritesWithResponse(ctx context.Context, params *BatchMoveFavoritesParams, body BatchMoveFavoritesJSONRequestBody, reqEditors ...RequestEditorFn) (*BatchMoveFavoritesResponse, error)
 
 	// BatchRemoveFavoritesWithBodyWithResponse performs a POST /api/v1/favorites/items/batch-remove (the `BatchRemoveFavorites` operationId) request,
 	// with any type of body and a specified content type.
 	//
-	// Atomically remove up to 100 own favorite items in one transaction, coalescing daily activity net changes per canonical target.
+	// 依请求中的每条期望修订，原子删除最多 100 条本人收藏，并合并同一规范目标的日活动变化。任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	BatchRemoveFavoritesWithBodyWithResponse(ctx context.Context, params *BatchRemoveFavoritesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BatchRemoveFavoritesResponse, error)
@@ -2061,7 +2070,7 @@ type ClientWithResponsesInterface interface {
 	// BatchRemoveFavoritesWithResponse performs a POST /api/v1/favorites/items/batch-remove (the `BatchRemoveFavorites` operationId) request.
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Atomically remove up to 100 own favorite items in one transaction, coalescing daily activity net changes per canonical target.
+	// 依请求中的每条期望修订，原子删除最多 100 条本人收藏，并合并同一规范目标的日活动变化。任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 	BatchRemoveFavoritesWithResponse(ctx context.Context, params *BatchRemoveFavoritesParams, body BatchRemoveFavoritesJSONRequestBody, reqEditors ...RequestEditorFn) (*BatchRemoveFavoritesResponse, error)
 
 	// MoveFavoriteWithBodyWithResponse performs a POST /api/v1/favorites/items/{id}/move (the `MoveFavorite` operationId) request,
@@ -3403,7 +3412,7 @@ func (c *ClientWithResponses) AddFavoriteWithResponse(ctx context.Context, param
 // BatchMoveFavoritesWithBodyWithResponse performs a POST /api/v1/favorites/items/batch-move (the `BatchMoveFavorites` operationId) request,
 // with any type of body and a specified content type.
 //
-// Atomically move up to 100 own favorite items to a target folder in one transaction. Rolls back completely with 404 if the target folder or any item ID is not owned.
+// 依请求中的每条期望修订，原子移动最多 100 条本人收藏。目标夹或任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 //
 // Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) BatchMoveFavoritesWithBodyWithResponse(ctx context.Context, params *BatchMoveFavoritesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BatchMoveFavoritesResponse, error) {
@@ -3417,7 +3426,7 @@ func (c *ClientWithResponses) BatchMoveFavoritesWithBodyWithResponse(ctx context
 // BatchMoveFavoritesWithResponse performs a POST /api/v1/favorites/items/batch-move (the `BatchMoveFavorites` operationId) request.
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Atomically move up to 100 own favorite items to a target folder in one transaction. Rolls back completely with 404 if the target folder or any item ID is not owned.
+// 依请求中的每条期望修订，原子移动最多 100 条本人收藏。目标夹或任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 func (c *ClientWithResponses) BatchMoveFavoritesWithResponse(ctx context.Context, params *BatchMoveFavoritesParams, body BatchMoveFavoritesJSONRequestBody, reqEditors ...RequestEditorFn) (*BatchMoveFavoritesResponse, error) {
 	rsp, err := c.BatchMoveFavorites(ctx, params, body, reqEditors...)
 	if err != nil {
@@ -3429,7 +3438,7 @@ func (c *ClientWithResponses) BatchMoveFavoritesWithResponse(ctx context.Context
 // BatchRemoveFavoritesWithBodyWithResponse performs a POST /api/v1/favorites/items/batch-remove (the `BatchRemoveFavorites` operationId) request,
 // with any type of body and a specified content type.
 //
-// Atomically remove up to 100 own favorite items in one transaction, coalescing daily activity net changes per canonical target.
+// 依请求中的每条期望修订，原子删除最多 100 条本人收藏，并合并同一规范目标的日活动变化。任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 //
 // Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) BatchRemoveFavoritesWithBodyWithResponse(ctx context.Context, params *BatchRemoveFavoritesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BatchRemoveFavoritesResponse, error) {
@@ -3443,7 +3452,7 @@ func (c *ClientWithResponses) BatchRemoveFavoritesWithBodyWithResponse(ctx conte
 // BatchRemoveFavoritesWithResponse performs a POST /api/v1/favorites/items/batch-remove (the `BatchRemoveFavorites` operationId) request.
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Atomically remove up to 100 own favorite items in one transaction, coalescing daily activity net changes per canonical target.
+// 依请求中的每条期望修订，原子删除最多 100 条本人收藏，并合并同一规范目标的日活动变化。任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。.
 func (c *ClientWithResponses) BatchRemoveFavoritesWithResponse(ctx context.Context, params *BatchRemoveFavoritesParams, body BatchRemoveFavoritesJSONRequestBody, reqEditors ...RequestEditorFn) (*BatchRemoveFavoritesResponse, error) {
 	rsp, err := c.BatchRemoveFavorites(ctx, params, body, reqEditors...)
 	if err != nil {

@@ -100,7 +100,7 @@ func TestBatchMoveRemoveAtomicityActivityAggregationAndOwnerQuotas(t *testing.T)
 
 	// 2. BatchMove atomicity: including Bob's item ID must fail with 404 and roll back ALL moves.
 	if _, err := x.s.BatchMove(ctx, "alice", "bm-rollback", f.BatchMove{
-		IDs:      []string{itemAlias.ID, bobItem.ID},
+		Items:    itemRevisions(itemAlias, bobItem),
 		FolderID: customA.ID,
 	}); !errors.Is(err, f.ErrNotFound) {
 		t.Fatal("expected 404 for foreign item in batch move", err)
@@ -117,7 +117,7 @@ func TestBatchMoveRemoveAtomicityActivityAggregationAndOwnerQuotas(t *testing.T)
 
 	// Valid BatchMove: itemCourse is already in customA (revision stays 1), itemAlias & itemResource move into customA (revision becomes 2).
 	moved, err := x.s.BatchMove(ctx, "alice", "bm-ok", f.BatchMove{
-		IDs:      []string{itemResource.ID, itemCourse.ID, itemAlias.ID, itemResource.ID},
+		Items:    itemRevisions(itemResource, itemCourse, itemAlias, itemResource),
 		FolderID: customA.ID,
 	})
 	if err != nil || len(moved.Items) != 3 {
@@ -137,7 +137,8 @@ func TestBatchMoveRemoveAtomicityActivityAggregationAndOwnerQuotas(t *testing.T)
 	if _, err := x.db.Exec(`ALTER TABLE favorites.outbox ADD CONSTRAINT fail_batch_outbox CHECK(false) NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := x.s.BatchRemove(ctx, "alice", "br-fail", f.BatchRemove{IDs: []string{itemAlias.ID, itemCourse.ID}}); err == nil {
+	itemResource, itemCourse, itemAlias = moved.Items[0], moved.Items[1], moved.Items[2]
+	if _, err := x.s.BatchRemove(ctx, "alice", "br-fail", f.BatchRemove{Items: itemRevisions(itemAlias, itemCourse)}); err == nil {
 		t.Fatal("expected outbox failure to roll back batch remove")
 	}
 	if _, err := x.db.Exec(`ALTER TABLE favorites.outbox DROP CONSTRAINT fail_batch_outbox`); err != nil {
@@ -148,9 +149,17 @@ func TestBatchMoveRemoveAtomicityActivityAggregationAndOwnerQuotas(t *testing.T)
 		t.Fatal("batch remove was not rolled back", stillFour, err)
 	}
 
-	// Remove itemAlias + itemCourse (distinct canonical targets), itemTeacher, itemResource, plus absent ID & Bob's ID.
+	for _, foreign := range []f.Item{bobItem, {ID: "already-gone", Revision: 1}} {
+		_, err := x.s.BatchRemove(ctx, "alice", "br-missing-"+foreign.ID, f.BatchRemove{
+			Items: itemRevisions(itemAlias, foreign),
+		})
+		if !errors.Is(err, f.ErrNotFound) {
+			t.Fatalf("expected 404 for missing or foreign item: %v", err)
+		}
+	}
+	// Remove two distinct courses, the teacher and the resource.
 	removed, err := x.s.BatchRemove(ctx, "alice", "br-ok", f.BatchRemove{
-		IDs: []string{itemAlias.ID, "already-gone", itemCourse.ID, itemTeacher.ID, itemResource.ID, bobItem.ID},
+		Items: itemRevisions(itemAlias, itemCourse, itemTeacher, itemResource),
 	})
 	if err != nil || removed.RemovedCount != 4 || len(removed.IDs) != 4 {
 		t.Fatal(removed, err)
@@ -173,7 +182,7 @@ func TestBatchMoveRemoveAtomicityActivityAggregationAndOwnerQuotas(t *testing.T)
 		t.Fatal("folder quota not freed after delete", err)
 	}
 
-	// 4. End-to-end HTTP + SDK verification with 100 items of 150-char IDs (> 15 KiB body).
+	// 4. End-to-end HTTP + SDK verification with 100 explicit item revisions.
 	x.s.MaxItems = 200
 	srv := httptest.NewServer(httpapi.Handler{
 		Service: x.s,
@@ -191,7 +200,7 @@ func TestBatchMoveRemoveAtomicityActivityAggregationAndOwnerQuotas(t *testing.T)
 	}
 
 	longPrefix := strings.Repeat("r", 140)
-	batchIDs := make([]string, 0, 100)
+	batch := make([]sdk.ItemRevision, 0, 100)
 	for i := range 100 {
 		added, err := x.s.Add(ctx, "alice", fmt.Sprintf("bulk-%d", i), f.Add{
 			Kind:     "resource",
@@ -200,30 +209,44 @@ func TestBatchMoveRemoveAtomicityActivityAggregationAndOwnerQuotas(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		batchIDs = append(batchIDs, added.ID)
+		batch = append(batch, sdk.ItemRevision{Id: added.ID, Revision: added.Revision})
 	}
 
 	bmRes, err := client.BatchMoveFavoritesWithResponse(ctx, &sdk.BatchMoveFavoritesParams{IdempotencyKey: "sdk-bm"}, sdk.BatchMove{
 		FolderId: customA.ID,
-		Ids:      batchIDs,
+		Items:    batch,
 	})
 	if err != nil || bmRes.StatusCode() != http.StatusOK || bmRes.JSON200 == nil || len(bmRes.JSON200.Items) != 100 {
 		t.Fatal(err, bmRes)
 	}
+	stale, err := client.BatchRemoveFavoritesWithResponse(ctx, &sdk.BatchRemoveFavoritesParams{IdempotencyKey: "sdk-br"}, sdk.BatchRemove{Items: batch})
+	if err != nil || stale.StatusCode() != http.StatusConflict || stale.JSON409 == nil || stale.JSON409.Reason == nil || string(*stale.JSON409.Reason) != string(f.ReasonRevisionConflict) {
+		t.Fatal(err, stale)
+	}
+	for i, item := range bmRes.JSON200.Items {
+		batch[i].Revision = item.Revision
+	}
 	brRes, err := client.BatchRemoveFavoritesWithResponse(ctx, &sdk.BatchRemoveFavoritesParams{IdempotencyKey: "sdk-br"}, sdk.BatchRemove{
-		Ids: batchIDs,
+		Items: batch,
 	})
 	if err != nil || brRes.StatusCode() != http.StatusOK || brRes.JSON200 == nil || brRes.JSON200.RemovedCount != 100 {
 		t.Fatal(err, brRes)
 	}
 
-	// Boundary rejections (empty & 101 items).
-	badMove, err := client.BatchMoveFavoritesWithResponse(ctx, &sdk.BatchMoveFavoritesParams{IdempotencyKey: "sdk-bad"}, sdk.BatchMove{
-		FolderId: customA.ID,
-		Ids:      []string{},
-	})
-	if err != nil || badMove.StatusCode() != http.StatusBadRequest {
-		t.Fatal(err, badMove)
+	badRequests := [][]sdk.ItemRevision{
+		nil,
+		append(batch, batch[0]),
+		{{Id: batch[0].Id}},
+		{batch[0], {Id: batch[0].Id, Revision: batch[0].Revision + 1}},
+	}
+	for i, bad := range badRequests {
+		badMove, err := client.BatchMoveFavoritesWithResponse(ctx, &sdk.BatchMoveFavoritesParams{IdempotencyKey: fmt.Sprintf("sdk-bad-%d", i)}, sdk.BatchMove{
+			FolderId: customA.ID,
+			Items:    bad,
+		})
+		if err != nil || badMove.StatusCode() != http.StatusBadRequest {
+			t.Fatal(err, badMove)
+		}
 	}
 }
 
@@ -232,7 +255,7 @@ func TestBatchMoveRemoveAtomicityActivityAggregationAndOwnerQuotas(t *testing.T)
 func TestBatchRemovalMatchesClosureActivityOrder(t *testing.T) {
 	x := setup(t)
 	ctx := context.Background()
-	var ids []string
+	var items []f.Item
 	for _, owner := range []string{"batch-owner", "closing-owner"} {
 		for _, target := range []string{"c", "cA"} {
 			item, err := x.s.Add(ctx, owner, "add-"+target, f.Add{Kind: "course", TargetID: target})
@@ -240,7 +263,7 @@ func TestBatchRemovalMatchesClosureActivityOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			if owner == "batch-owner" {
-				ids = append(ids, item.ID)
+				items = append(items, item)
 			}
 		}
 	}
@@ -265,7 +288,7 @@ func TestBatchRemovalMatchesClosureActivityOrder(t *testing.T) {
 			t.Fatalf("revision %d: %v", revision, got)
 		}
 	}
-	if _, err := x.s.BatchRemove(ctx, "batch-owner", "batch", f.BatchRemove{IDs: ids}); err != nil {
+	if _, err := x.s.BatchRemove(ctx, "batch-owner", "batch", f.BatchRemove{Items: itemRevisions(items...)}); err != nil {
 		t.Fatal(err)
 	}
 	check(3)
@@ -290,7 +313,7 @@ func TestBatchRemovalCoalescesLegacyCanonicalDuplicates(t *testing.T) {
 	if err = x.repo.Transaction(ctx, "owner", func(tx f.Transaction) error { return tx.SaveItem(duplicate) }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = x.s.BatchRemove(ctx, "owner", "remove", f.BatchRemove{IDs: []string{first.ID, duplicate.ID}}); err != nil {
+	if _, err = x.s.BatchRemove(ctx, "owner", "remove", f.BatchRemove{Items: itemRevisions(first, duplicate)}); err != nil {
 		t.Fatal(err)
 	}
 	a, err := x.repo.ReadActivity(ctx, f.ActivityID("course", "course", x.s.Now()))

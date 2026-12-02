@@ -431,25 +431,29 @@ func (s *Service) RemoveTarget(ctx context.Context, owner, key string, in Target
 		return Removed{ID: old.ID, Removed: true}, tx.DeleteItem(old.ID, s.now())
 	})
 }
-func uniqueValidIDs(ids []string) ([]string, bool) {
-	if len(ids) < 1 || len(ids) > 100 {
+func validBatchItems(items []ItemRevision) ([]ItemRevision, bool) {
+	if len(items) < 1 || len(items) > 100 {
 		return nil, false
 	}
-	seen := make(map[string]struct{}, len(ids))
-	out := make([]string, 0, len(ids))
-	for _, item := range ids {
-		if !valid(item, 200) || strings.TrimSpace(item) != item {
+	seen := make(map[string]int64, len(items))
+	out := make([]ItemRevision, 0, len(items))
+	for _, item := range items {
+		if !valid(item.ID, 200) || strings.TrimSpace(item.ID) != item.ID || item.Revision < 1 {
 			return nil, false
 		}
-		if _, dup := seen[item]; !dup {
-			seen[item] = struct{}{}
-			out = append(out, item)
+		if revision, duplicate := seen[item.ID]; duplicate {
+			if revision != item.Revision {
+				return nil, false
+			}
+			continue
 		}
+		seen[item.ID] = item.Revision
+		out = append(out, item)
 	}
 	return out, true
 }
 func (s *Service) BatchMove(ctx context.Context, owner, key string, in BatchMove) (Items, error) {
-	ids, ok := uniqueValidIDs(in.IDs)
+	items, ok := validBatchItems(in.Items)
 	if !ok || !valid(in.FolderID, 200) || strings.TrimSpace(in.FolderID) != in.FolderID {
 		return Items{}, ErrInput
 	}
@@ -457,7 +461,7 @@ func (s *Service) BatchMove(ctx context.Context, owner, key string, in BatchMove
 		if _, e := tx.Folder(in.FolderID); e != nil {
 			return Items{}, e
 		}
-		moved, e := tx.MoveItems(ids, in.FolderID)
+		moved, e := tx.MoveItems(items, in.FolderID)
 		if e != nil {
 			return Items{}, e
 		}
@@ -465,12 +469,12 @@ func (s *Service) BatchMove(ctx context.Context, owner, key string, in BatchMove
 	})
 }
 func (s *Service) BatchRemove(ctx context.Context, owner, key string, in BatchRemove) (BatchRemoved, error) {
-	ids, ok := uniqueValidIDs(in.IDs)
+	items, ok := validBatchItems(in.Items)
 	if !ok {
 		return BatchRemoved{}, ErrInput
 	}
 	return mutation(ctx, s, owner, key, "item.batch_remove", in, func(tx Transaction) (BatchRemoved, error) {
-		removed, e := tx.DeleteItems(ids, s.now())
+		removed, e := tx.DeleteItems(items, s.now())
 		if e != nil {
 			return BatchRemoved{}, e
 		}

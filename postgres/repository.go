@@ -341,7 +341,35 @@ func (t *transaction) DeleteItem(id string, at time.Time) error {
 	}
 	return nil
 }
-func (t *transaction) MoveItems(ids []string, folderID string) ([]f.Item, error) {
+
+// The owner lock held by Transaction keeps these revisions stable through the write.
+func (t *transaction) checkBatchRevisions(expected []f.ItemRevision) ([]string, error) {
+	ids := make([]string, len(expected))
+	revisions := make([]int64, len(expected))
+	for i, item := range expected {
+		ids[i], revisions[i] = item.ID, item.Revision
+	}
+	var found, current int
+	err := t.tx.QueryRowContext(t.ctx, `SELECT count(*),count(*) FILTER (WHERE item.revision=expected.revision)
+ FROM unnest($2::text[],$3::bigint[]) AS expected(id,revision)
+ JOIN favorites.items AS item ON item.owner_key=$1 AND item.id=expected.id`, t.owner, ids, revisions).Scan(&found, &current)
+	if err != nil {
+		return nil, safe(err)
+	}
+	if found != len(expected) {
+		return nil, f.ErrNotFound
+	}
+	if current != found {
+		return nil, f.WithReason(f.ErrConflict, f.ReasonRevisionConflict)
+	}
+	return ids, nil
+}
+
+func (t *transaction) MoveItems(expected []f.ItemRevision, folderID string) ([]f.Item, error) {
+	ids, err := t.checkBatchRevisions(expected)
+	if err != nil {
+		return nil, err
+	}
 	rows, e := t.tx.QueryContext(t.ctx, `UPDATE favorites.items SET folder_id=$3,revision=CASE WHEN folder_id=$3 THEN revision ELSE revision+1 END WHERE owner_key=$1 AND id=ANY($2::text[]) RETURNING `+columns, t.owner, ids, folderID)
 	if e != nil {
 		return nil, safe(e)
@@ -369,21 +397,25 @@ func (t *transaction) MoveItems(ids []string, folderID string) ([]f.Item, error)
 	}
 	return out, nil
 }
-func (t *transaction) DeleteItems(ids []string, at time.Time) ([]string, error) {
-	rows, e := t.tx.QueryContext(t.ctx, `DELETE FROM favorites.items WHERE owner_key=$1 AND id=ANY($2::text[]) RETURNING id,kind,canonical_target_id`, t.owner, ids)
+func (t *transaction) DeleteItems(expected []f.ItemRevision, at time.Time) ([]string, error) {
+	ids, err := t.checkBatchRevisions(expected)
+	if err != nil {
+		return nil, err
+	}
+	rows, e := t.tx.QueryContext(t.ctx, `DELETE FROM favorites.items WHERE owner_key=$1 AND id=ANY($2::text[]) RETURNING kind,canonical_target_id`, t.owner, ids)
 	if e != nil {
 		return nil, safe(e)
 	}
 	type bucketKey struct{ kind, target string }
 	counts := map[bucketKey]int64{}
-	deleted := make(map[string]struct{}, len(ids))
+	deleted := 0
 	for rows.Next() {
-		var id, kind, target string
-		if err := rows.Scan(&id, &kind, &target); err != nil {
+		var kind, target string
+		if err := rows.Scan(&kind, &target); err != nil {
 			rows.Close()
 			return nil, safe(err)
 		}
-		deleted[id] = struct{}{}
+		deleted++
 		if kind == "course" || kind == "teacher" {
 			counts[bucketKey{kind, target}]++
 		}
@@ -392,6 +424,9 @@ func (t *transaction) DeleteItems(ids []string, at time.Time) ([]string, error) 
 	rows.Close()
 	if e != nil {
 		return nil, safe(e)
+	}
+	if deleted != len(ids) {
+		return nil, f.ErrNotFound
 	}
 	type bucketDelta struct {
 		activityID   string
@@ -408,13 +443,7 @@ func (t *transaction) DeleteItems(ids []string, at time.Time) ([]string, error) 
 			return nil, err
 		}
 	}
-	out := make([]string, 0, len(deleted))
-	for _, id := range ids {
-		if _, ok := deleted[id]; ok {
-			out = append(out, id)
-		}
-	}
-	return out, nil
+	return ids, nil
 }
 func (r *Repository) CourseReferences(ctx context.Context, owner string, ids []string) ([]string, error) {
 	if !r.readyDB() {

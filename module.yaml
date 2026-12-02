@@ -54,6 +54,8 @@ scenario_tests:
     - target_ops_test.go#TestTargetSetAndRemoveSwitchFoldersIdempotentlyWithoutDuplicateActivity
     - folders_ux_test.go#TestFoldersDefaultPinnedDeterministicOrderResetNameAndKindCounts
     - batch_quota_test.go#TestBatchMoveRemoveAtomicityActivityAggregationAndOwnerQuotas
+    - batch_revision_test.go#TestBatchMutationsRejectStaleItemsWithoutChangingFreshItems
+    - batch_revision_test.go#TestConcurrentBatchMovesAcceptOnlyOneSharedRevision
     - batch_quota_test.go#TestBatchRemovalMatchesClosureActivityOrder
     - batch_quota_test.go#TestBatchRemovalCoalescesLegacyCanonicalDuplicates
     - errors_refresh_test.go#TestTypedErrorReasonsAndTitleSnapshotRefresh
