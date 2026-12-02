@@ -50,34 +50,31 @@ type ExportReader interface {
 }
 
 type ExportAddressSource interface {
+	// VisibleAddresses returns route identifiers for targets currently readable by the owner.
 	VisibleAddresses(ctx context.Context, owner, kind string, ids []string) (map[string]string, error)
 }
 
 func (s *Service) exportPaths(ctx context.Context, owner string, items []ExportItem) error {
-	for i, item := range items {
-		if item.Kind == "resource" {
-			items[i].TargetPath = TargetPath("resource", item.CanonicalTargetID)
-		}
+	if len(items) == 0 {
+		return nil
 	}
-	for _, kind := range []string{"course", "teacher"} {
-		positions := map[string][]int{}
-		var ids []string
-		for i, item := range items {
-			if item.Kind != kind {
-				continue
-			}
-			if _, seen := positions[item.CanonicalTargetID]; !seen {
-				ids = append(ids, item.CanonicalTargetID)
-			}
-			positions[item.CanonicalTargetID] = append(positions[item.CanonicalTargetID], i)
-		}
-		for batch := range slices.Chunk(ids, 100) {
-			port, ok := s.Source.(ExportAddressSource)
-			if !ok {
-				return ErrUnavailable
+	port, ok := s.Source.(ExportAddressSource)
+	if !ok {
+		return ErrUnavailable
+	}
+	byKind := map[string][]*ExportItem{}
+	for i := range items {
+		entry := &items[i]
+		byKind[entry.Kind] = append(byKind[entry.Kind], entry)
+	}
+	for _, kind := range []string{"course", "teacher", "resource"} {
+		for batch := range slices.Chunk(byKind[kind], 100) {
+			ids := make([]string, len(batch))
+			for i, entry := range batch {
+				ids[i] = entry.CanonicalTargetID
 			}
 			call, cancel := context.WithTimeout(ctx, 3*time.Second)
-			addresses, err := port.VisibleAddresses(call, owner, kind, batch)
+			addresses, err := port.VisibleAddresses(call, owner, kind, ids)
 			cancel()
 			if errors.Is(err, ErrForbidden) {
 				continue
@@ -85,11 +82,9 @@ func (s *Service) exportPaths(ctx context.Context, owner string, items []ExportI
 			if err != nil {
 				return err
 			}
-			for _, id := range batch {
-				if address := addresses[id]; address != "" {
-					for _, i := range positions[id] {
-						items[i].TargetPath = TargetPath(kind, address)
-					}
+			for _, entry := range batch {
+				if address := addresses[entry.CanonicalTargetID]; address != "" {
+					entry.TargetPath = targetPath(kind, address)
 				}
 			}
 		}
@@ -97,8 +92,8 @@ func (s *Service) exportPaths(ctx context.Context, owner string, items []ExportI
 	return nil
 }
 
-func TargetPath(itemKind, canonicalID string) string {
-	escaped := url.PathEscape(canonicalID)
+func targetPath(itemKind, address string) string {
+	escaped := url.PathEscape(address)
 	switch itemKind {
 	case "course":
 		return "/courses/" + escaped
@@ -129,14 +124,9 @@ func (s *Service) Export(ctx context.Context, owner string, f ExportFilter) (Exp
 		if e != nil || json.Unmarshal(b, &pos) != nil || pos.Filter != hash {
 			return out, ErrInput
 		}
-		// A cursor emitted before folder pagination already delivered all folders.
-		if !pos.FoldersDone && pos.FolderAfter == "" && pos.ID != "" {
-			pos.FoldersDone = true
-		}
 		if pos.FoldersDone && pos.ItemsDone || (!pos.ItemsDone && (!valid(pos.ID, 200) || pos.CreatedAt.IsZero())) || (!pos.FoldersDone && !valid(pos.FolderAfter, 200)) {
 			return out, ErrInput
 		}
-
 	}
 	reader, ok := s.Repo.(ExportReader)
 	if !ok {

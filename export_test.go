@@ -102,7 +102,7 @@ func TestExportOwnFavoritesBoundedPaginationFolderFilterAndIsolation(t *testing.
 
 	allItems := append(page1.JSON200.Items, page2.JSON200.Items...)
 	// Descending created_at order: exam-2025 (default ""), prof/zhang ("选课复习包"), old-alias ("选课复习包", canonical "course").
-	if allItems[0].TargetId != "exam-2025" || allItems[0].TargetPath != "/resources/items/exam-2025" || allItems[0].FolderName != "" {
+	if allItems[0].TargetId != "exam-2025" || allItems[0].TargetPath != "" || allItems[0].FolderName != "" {
 		t.Fatal("unexpected resource export item", allItems[0])
 	}
 	if allItems[1].TargetId != "prof/zhang" || allItems[1].TargetPath != "" || allItems[1].FolderName != "选课复习包" {
@@ -114,7 +114,7 @@ func TestExportOwnFavoritesBoundedPaginationFolderFilterAndIsolation(t *testing.
 
 	x.source.state.Store(0)
 	visible, err := x.s.Export(ctx, "alice", f.ExportFilter{Limit: 20})
-	if err != nil || len(visible.Items) != 3 || visible.Items[1].TargetPath != "/teachers/38271" || visible.Items[2].TargetPath != "/courses/B240012012" {
+	if err != nil || len(visible.Items) != 3 || visible.Items[0].TargetPath != "/resources/items/exam-2025" || visible.Items[1].TargetPath != "/teachers/38271" || visible.Items[2].TargetPath != "/courses/B240012012" {
 		t.Fatal(visible, err)
 	}
 	x.source.state.Store(2)
@@ -217,11 +217,13 @@ func (s *source) VisibleAddresses(ctx context.Context, owner, kind string, ids [
 	}
 	out := map[string]string{}
 	for _, id := range ids {
-		switch id {
-		case "course":
+		switch {
+		case kind == "course" && id == "course":
 			out[id] = "B240012012"
-		case "prof/zhang":
+		case kind == "teacher" && id == "prof/zhang":
 			out[id] = "38271"
+		case kind == "resource" && id == "exam-2025":
+			out[id] = id
 		}
 	}
 	return out, nil
