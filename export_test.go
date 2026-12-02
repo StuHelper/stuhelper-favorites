@@ -2,6 +2,8 @@ package favorites_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -95,6 +97,22 @@ func TestExportOwnFavoritesBoundedPaginationFolderFilterAndIsolation(t *testing.
 	page2, err := alice.ExportFavoritesWithResponse(ctx, &sdk.ExportFavoritesParams{Limit: &limit, After: page1.JSON200.Next})
 	if err != nil || page2.StatusCode() != http.StatusOK || page2.JSON200 == nil || len(page2.JSON200.Items) != 1 || page2.JSON200.Next != nil {
 		t.Fatal(err, page2)
+	}
+	token, err := base64.RawURLEncoding.DecodeString(*page1.JSON200.Next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var position f.ExportPosition
+	if err := json.Unmarshal(token, &position); err != nil {
+		t.Fatal(err)
+	}
+	withoutFolderProgress, err := json.Marshal(position.Position)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldCursor := base64.RawURLEncoding.EncodeToString(withoutFolderProgress)
+	if response, err := alice.ExportFavoritesWithResponse(ctx, &sdk.ExportFavoritesParams{Limit: &limit, After: &oldCursor}); err != nil || response.StatusCode() != http.StatusBadRequest {
+		t.Fatal(response, err)
 	}
 	if x.source.calls.Load() != calls {
 		t.Fatal("export unexpectedly called upstream Source.Resolve")

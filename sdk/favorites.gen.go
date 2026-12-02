@@ -679,25 +679,25 @@ type ClientInterface interface {
 	// RemoveTargetFavoriteWithBody performs a POST /api/v1/favorites/targets/remove (the `RemoveTargetFavorite` operationId) request,
 	// with any type of body and a specified content type.
 	//
-	// Idempotently remove an own favorite by (kind, target_id). Returns removed=false with an empty id when the target is already absent.
+	// 按种类和规范目标 ID 幂等移除本人收藏。目标未收藏时，返回 removed=false 和空 id。.
 	RemoveTargetFavoriteWithBody(ctx context.Context, params *RemoveTargetFavoriteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RemoveTargetFavorite performs a POST /api/v1/favorites/targets/remove (the `RemoveTargetFavorite` operationId) request.
 	// Takes a body of the `application/json` content type.
 	//
-	// Idempotently remove an own favorite by (kind, target_id). Returns removed=false with an empty id when the target is already absent.
+	// 按种类和规范目标 ID 幂等移除本人收藏。目标未收藏时，返回 removed=false 和空 id。.
 	RemoveTargetFavorite(ctx context.Context, params *RemoveTargetFavoriteParams, body RemoveTargetFavoriteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetTargetFavoriteWithBody performs a POST /api/v1/favorites/targets/set (the `SetTargetFavorite` operationId) request,
 	// with any type of body and a specified content type.
 	//
-	// Create or move an own favorite by (kind, target_id). New targets check current content admission; already owned targets move atomically to folder_id (or the default folder when omitted) without re-checking admission or recounting public activity.
+	// 按目标添加或移动本人收藏。新收藏校验当前内容准入，并返回规范目标 ID。用规范目标 ID 移动已有收藏时，只检查本人归属，不重新检查准入或增加活动计数。省略 folder_id 表示移到默认夹。.
 	SetTargetFavoriteWithBody(ctx context.Context, params *SetTargetFavoriteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetTargetFavorite performs a POST /api/v1/favorites/targets/set (the `SetTargetFavorite` operationId) request.
 	// Takes a body of the `application/json` content type.
 	//
-	// Create or move an own favorite by (kind, target_id). New targets check current content admission; already owned targets move atomically to folder_id (or the default folder when omitted) without re-checking admission or recounting public activity.
+	// 按目标添加或移动本人收藏。新收藏校验当前内容准入，并返回规范目标 ID。用规范目标 ID 移动已有收藏时，只检查本人归属，不重新检查准入或增加活动计数。省略 folder_id 表示移到默认夹。.
 	SetTargetFavorite(ctx context.Context, params *SetTargetFavoriteParams, body SetTargetFavoriteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
@@ -994,7 +994,7 @@ func (c *Client) RemoveFavorite(ctx context.Context, id string, params *RemoveFa
 // RemoveTargetFavoriteWithBody performs a POST /api/v1/favorites/targets/remove (the `RemoveTargetFavorite` operationId) request,
 // with any type of body and a specified content type.
 //
-// Idempotently remove an own favorite by (kind, target_id). Returns removed=false with an empty id when the target is already absent.
+// 按种类和规范目标 ID 幂等移除本人收藏。目标未收藏时，返回 removed=false 和空 id。.
 func (c *Client) RemoveTargetFavoriteWithBody(ctx context.Context, params *RemoveTargetFavoriteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRemoveTargetFavoriteRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
@@ -1010,7 +1010,7 @@ func (c *Client) RemoveTargetFavoriteWithBody(ctx context.Context, params *Remov
 // RemoveTargetFavorite performs a POST /api/v1/favorites/targets/remove (the `RemoveTargetFavorite` operationId) request.
 // Takes a body of the `application/json` content type.
 //
-// Idempotently remove an own favorite by (kind, target_id). Returns removed=false with an empty id when the target is already absent.
+// 按种类和规范目标 ID 幂等移除本人收藏。目标未收藏时，返回 removed=false 和空 id。.
 func (c *Client) RemoveTargetFavorite(ctx context.Context, params *RemoveTargetFavoriteParams, body RemoveTargetFavoriteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRemoveTargetFavoriteRequest(c.Server, params, body)
 	if err != nil {
@@ -1026,7 +1026,7 @@ func (c *Client) RemoveTargetFavorite(ctx context.Context, params *RemoveTargetF
 // SetTargetFavoriteWithBody performs a POST /api/v1/favorites/targets/set (the `SetTargetFavorite` operationId) request,
 // with any type of body and a specified content type.
 //
-// Create or move an own favorite by (kind, target_id). New targets check current content admission; already owned targets move atomically to folder_id (or the default folder when omitted) without re-checking admission or recounting public activity.
+// 按目标添加或移动本人收藏。新收藏校验当前内容准入，并返回规范目标 ID。用规范目标 ID 移动已有收藏时，只检查本人归属，不重新检查准入或增加活动计数。省略 folder_id 表示移到默认夹。.
 func (c *Client) SetTargetFavoriteWithBody(ctx context.Context, params *SetTargetFavoriteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetTargetFavoriteRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
@@ -1042,7 +1042,7 @@ func (c *Client) SetTargetFavoriteWithBody(ctx context.Context, params *SetTarge
 // SetTargetFavorite performs a POST /api/v1/favorites/targets/set (the `SetTargetFavorite` operationId) request.
 // Takes a body of the `application/json` content type.
 //
-// Create or move an own favorite by (kind, target_id). New targets check current content admission; already owned targets move atomically to folder_id (or the default folder when omitted) without re-checking admission or recounting public activity.
+// 按目标添加或移动本人收藏。新收藏校验当前内容准入，并返回规范目标 ID。用规范目标 ID 移动已有收藏时，只检查本人归属，不重新检查准入或增加活动计数。省略 folder_id 表示移到默认夹。.
 func (c *Client) SetTargetFavorite(ctx context.Context, params *SetTargetFavoriteParams, body SetTargetFavoriteJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetTargetFavoriteRequest(c.Server, params, body)
 	if err != nil {
@@ -2103,7 +2103,7 @@ type ClientWithResponsesInterface interface {
 	// RemoveTargetFavoriteWithBodyWithResponse performs a POST /api/v1/favorites/targets/remove (the `RemoveTargetFavorite` operationId) request,
 	// with any type of body and a specified content type.
 	//
-	// Idempotently remove an own favorite by (kind, target_id). Returns removed=false with an empty id when the target is already absent.
+	// 按种类和规范目标 ID 幂等移除本人收藏。目标未收藏时，返回 removed=false 和空 id。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	RemoveTargetFavoriteWithBodyWithResponse(ctx context.Context, params *RemoveTargetFavoriteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RemoveTargetFavoriteResponse, error)
@@ -2111,13 +2111,13 @@ type ClientWithResponsesInterface interface {
 	// RemoveTargetFavoriteWithResponse performs a POST /api/v1/favorites/targets/remove (the `RemoveTargetFavorite` operationId) request.
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Idempotently remove an own favorite by (kind, target_id). Returns removed=false with an empty id when the target is already absent.
+	// 按种类和规范目标 ID 幂等移除本人收藏。目标未收藏时，返回 removed=false 和空 id。.
 	RemoveTargetFavoriteWithResponse(ctx context.Context, params *RemoveTargetFavoriteParams, body RemoveTargetFavoriteJSONRequestBody, reqEditors ...RequestEditorFn) (*RemoveTargetFavoriteResponse, error)
 
 	// SetTargetFavoriteWithBodyWithResponse performs a POST /api/v1/favorites/targets/set (the `SetTargetFavorite` operationId) request,
 	// with any type of body and a specified content type.
 	//
-	// Create or move an own favorite by (kind, target_id). New targets check current content admission; already owned targets move atomically to folder_id (or the default folder when omitted) without re-checking admission or recounting public activity.
+	// 按目标添加或移动本人收藏。新收藏校验当前内容准入，并返回规范目标 ID。用规范目标 ID 移动已有收藏时，只检查本人归属，不重新检查准入或增加活动计数。省略 folder_id 表示移到默认夹。.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	SetTargetFavoriteWithBodyWithResponse(ctx context.Context, params *SetTargetFavoriteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetTargetFavoriteResponse, error)
@@ -2125,7 +2125,7 @@ type ClientWithResponsesInterface interface {
 	// SetTargetFavoriteWithResponse performs a POST /api/v1/favorites/targets/set (the `SetTargetFavorite` operationId) request.
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Create or move an own favorite by (kind, target_id). New targets check current content admission; already owned targets move atomically to folder_id (or the default folder when omitted) without re-checking admission or recounting public activity.
+	// 按目标添加或移动本人收藏。新收藏校验当前内容准入，并返回规范目标 ID。用规范目标 ID 移动已有收藏时，只检查本人归属，不重新检查准入或增加活动计数。省略 folder_id 表示移到默认夹。.
 	SetTargetFavoriteWithResponse(ctx context.Context, params *SetTargetFavoriteParams, body SetTargetFavoriteJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTargetFavoriteResponse, error)
 }
 
@@ -3521,7 +3521,7 @@ func (c *ClientWithResponses) RemoveFavoriteWithResponse(ctx context.Context, id
 // RemoveTargetFavoriteWithBodyWithResponse performs a POST /api/v1/favorites/targets/remove (the `RemoveTargetFavorite` operationId) request,
 // with any type of body and a specified content type.
 //
-// Idempotently remove an own favorite by (kind, target_id). Returns removed=false with an empty id when the target is already absent.
+// 按种类和规范目标 ID 幂等移除本人收藏。目标未收藏时，返回 removed=false 和空 id。.
 //
 // Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) RemoveTargetFavoriteWithBodyWithResponse(ctx context.Context, params *RemoveTargetFavoriteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RemoveTargetFavoriteResponse, error) {
@@ -3535,7 +3535,7 @@ func (c *ClientWithResponses) RemoveTargetFavoriteWithBodyWithResponse(ctx conte
 // RemoveTargetFavoriteWithResponse performs a POST /api/v1/favorites/targets/remove (the `RemoveTargetFavorite` operationId) request.
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Idempotently remove an own favorite by (kind, target_id). Returns removed=false with an empty id when the target is already absent.
+// 按种类和规范目标 ID 幂等移除本人收藏。目标未收藏时，返回 removed=false 和空 id。.
 func (c *ClientWithResponses) RemoveTargetFavoriteWithResponse(ctx context.Context, params *RemoveTargetFavoriteParams, body RemoveTargetFavoriteJSONRequestBody, reqEditors ...RequestEditorFn) (*RemoveTargetFavoriteResponse, error) {
 	rsp, err := c.RemoveTargetFavorite(ctx, params, body, reqEditors...)
 	if err != nil {
@@ -3547,7 +3547,7 @@ func (c *ClientWithResponses) RemoveTargetFavoriteWithResponse(ctx context.Conte
 // SetTargetFavoriteWithBodyWithResponse performs a POST /api/v1/favorites/targets/set (the `SetTargetFavorite` operationId) request,
 // with any type of body and a specified content type.
 //
-// Create or move an own favorite by (kind, target_id). New targets check current content admission; already owned targets move atomically to folder_id (or the default folder when omitted) without re-checking admission or recounting public activity.
+// 按目标添加或移动本人收藏。新收藏校验当前内容准入，并返回规范目标 ID。用规范目标 ID 移动已有收藏时，只检查本人归属，不重新检查准入或增加活动计数。省略 folder_id 表示移到默认夹。.
 //
 // Returns a wrapper object for the known response body format(s).
 func (c *ClientWithResponses) SetTargetFavoriteWithBodyWithResponse(ctx context.Context, params *SetTargetFavoriteParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetTargetFavoriteResponse, error) {
@@ -3561,7 +3561,7 @@ func (c *ClientWithResponses) SetTargetFavoriteWithBodyWithResponse(ctx context.
 // SetTargetFavoriteWithResponse performs a POST /api/v1/favorites/targets/set (the `SetTargetFavorite` operationId) request.
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Create or move an own favorite by (kind, target_id). New targets check current content admission; already owned targets move atomically to folder_id (or the default folder when omitted) without re-checking admission or recounting public activity.
+// 按目标添加或移动本人收藏。新收藏校验当前内容准入，并返回规范目标 ID。用规范目标 ID 移动已有收藏时，只检查本人归属，不重新检查准入或增加活动计数。省略 folder_id 表示移到默认夹。.
 func (c *ClientWithResponses) SetTargetFavoriteWithResponse(ctx context.Context, params *SetTargetFavoriteParams, body SetTargetFavoriteJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTargetFavoriteResponse, error) {
 	rsp, err := c.SetTargetFavorite(ctx, params, body, reqEditors...)
 	if err != nil {

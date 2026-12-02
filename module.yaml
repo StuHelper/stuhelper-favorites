@@ -64,7 +64,7 @@ scenario_tests:
     - canonical_migration_test.go#TestLegacyStoredAliasesUseCanonicalFavoriteIdentity
     - target_filter_test.go#TestFavoritesTargetFilterOwnershipValidationAndPagination
     - http_contract_input_test.go#TestHTTPContractEncodingInputBoundariesAndSDKCompatibility
-    - http_contract_input_test.go#TestFolderNameNormalizationReplaysPreUpgradeReceipts
+    - http_contract_input_test.go#TestFolderNameNormalizationKeepsIdempotency
     - sdk_contract_test.go#TestGeneratedSDKRoutesCourseReferencesTimeoutAndOutboxLag
   PC-07:
     - closure_activity_test.go#TestClosureUsesServiceClockAndOrderedActivityIDs

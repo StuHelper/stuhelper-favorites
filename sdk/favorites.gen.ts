@@ -110,7 +110,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Create or move an own favorite by (kind, target_id). New targets check current content admission; already owned targets move atomically to folder_id (or the default folder when omitted) without re-checking admission or recounting public activity. */
+        /** @description 按目标添加或移动本人收藏。新收藏校验当前内容准入，并返回规范目标 ID。用规范目标 ID 移动已有收藏时，只检查本人归属，不重新检查准入或增加活动计数。省略 folder_id 表示移到默认夹。 */
         post: operations["setTargetFavorite"];
         delete?: never;
         options?: never;
@@ -127,7 +127,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Idempotently remove an own favorite by (kind, target_id). Returns removed=false with an empty id when the target is already absent. */
+        /** @description 按种类和规范目标 ID 幂等移除本人收藏。目标未收藏时，返回 removed=false 和空 id。 */
         post: operations["removeTargetFavorite"];
         delete?: never;
         options?: never;

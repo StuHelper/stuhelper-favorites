@@ -81,9 +81,6 @@ func digest(v any) string {
 	return hex.EncodeToString(h[:])
 }
 func mutation[T any](ctx context.Context, s *Service, owner, key, op string, in any, run func(Transaction) (T, error)) (T, error) {
-	return mutationWithLegacyInput(ctx, s, owner, key, op, in, nil, run)
-}
-func mutationWithLegacyInput[T any](ctx context.Context, s *Service, owner, key, op string, in, legacy any, run func(Transaction) (T, error)) (T, error) {
 	var out T
 	if !valid(owner, 2048) {
 		return out, ErrUnauthenticated
@@ -98,8 +95,7 @@ func mutationWithLegacyInput[T any](ctx context.Context, s *Service, owner, key,
 	e := s.Repo.Transaction(ctx, owner, func(tx Transaction) error {
 		saved, b, e := tx.Replay(key)
 		if e == nil {
-			// Receipts written before folder names were normalized hashed the trimmed input.
-			if saved != h && (legacy == nil || saved != digest([]any{op, legacy})) {
+			if saved != h {
 				return WithReason(ErrConflict, ReasonIdempotencyConflict)
 			}
 			if json.Unmarshal(b, &out) != nil {
@@ -130,7 +126,7 @@ func (s *Service) CreateFolder(ctx context.Context, owner, key, name string) (Fo
 	if !ok {
 		return Folder{}, ErrInput
 	}
-	return mutationWithLegacyInput(ctx, s, owner, key, "folder.create", normalized, strings.TrimSpace(name), func(tx Transaction) (Folder, error) {
+	return mutation(ctx, s, owner, key, "folder.create", normalized, func(tx Transaction) (Folder, error) {
 		n, e := tx.FolderCount()
 		if e != nil {
 			return Folder{}, e
@@ -147,10 +143,8 @@ func (s *Service) RenameFolder(ctx context.Context, owner, key, folder string, i
 	if !valid(folder, 200) || (!ok && strings.TrimSpace(in.Name) != "") || in.Revision < 1 {
 		return Folder{}, ErrInput
 	}
-	legacy := in
-	legacy.Name = strings.TrimSpace(in.Name)
 	in.Name = normalized
-	return mutationWithLegacyInput(ctx, s, owner, key, "folder.rename", []any{folder, in}, []any{folder, legacy}, func(tx Transaction) (Folder, error) {
+	return mutation(ctx, s, owner, key, "folder.rename", []any{folder, in}, func(tx Transaction) (Folder, error) {
 		v, e := tx.Folder(folder)
 		if e != nil {
 			return v, e

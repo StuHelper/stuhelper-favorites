@@ -2,8 +2,6 @@ package favorites_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -186,47 +184,30 @@ func TestHTTPContractEncodingInputBoundariesAndSDKCompatibility(t *testing.T) {
 	}
 }
 
-func TestFolderNameNormalizationReplaysPreUpgradeReceipts(t *testing.T) {
+func TestFolderNameNormalizationKeepsIdempotency(t *testing.T) {
 	x := setup(t)
 	ctx := context.Background()
-	raw := "Cafe\u0301"
-	old := f.Folder{ID: "preserved", Name: raw, Revision: 3}
-	result, err := json.Marshal(old)
-	if err != nil {
-		t.Fatal(err)
+	created, err := x.s.CreateFolder(ctx, "owner", "create", " Cafe\u0301 ")
+	if err != nil || created.Name != "Café" || created.Revision != 1 {
+		t.Fatal(created, err)
 	}
-	rename := f.Rename{Name: raw, Revision: 2}
-	err = x.repo.Transaction(ctx, "owner", func(tx f.Transaction) error {
-		for _, c := range []struct {
-			key, op string
-			body    any
-		}{{"legacy-create", "folder.create", raw}, {"legacy-rename", "folder.rename", []any{old.ID, rename}}} {
-			b, e := json.Marshal([]any{c.op, c.body})
-			if e != nil {
-				return e
-			}
-			if e = tx.SaveReplay(c.key, fmt.Sprintf("%x", sha256.Sum256(b)), result); e != nil {
-				return e
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	replayed, err := x.s.CreateFolder(ctx, "owner", "create", "Café")
+	if err != nil || replayed.ID != created.ID || replayed.Name != created.Name || replayed.Revision != created.Revision {
+		t.Fatal(replayed, err)
 	}
-	created, err := x.s.CreateFolder(ctx, "owner", "legacy-create", raw)
-	if err != nil || created != old {
-		t.Fatalf("create replay: %+v %v", created, err)
+	renamed, err := x.s.RenameFolder(ctx, "owner", "rename", created.ID, f.Rename{Name: " Cours e\u0301 ", Revision: created.Revision})
+	if err != nil || renamed.Name != "Cours é" || renamed.Revision != 2 {
+		t.Fatal(renamed, err)
 	}
-	renamed, err := x.s.RenameFolder(ctx, "owner", "legacy-rename", old.ID, rename)
-	if err != nil || renamed != old {
-		t.Fatalf("rename replay: %+v %v", renamed, err)
+	replayed, err = x.s.RenameFolder(ctx, "owner", "rename", created.ID, f.Rename{Name: "Cours é", Revision: created.Revision})
+	if err != nil || replayed.ID != renamed.ID || replayed.Name != renamed.Name || replayed.Revision != renamed.Revision {
+		t.Fatal(replayed, err)
 	}
-	if _, err = x.s.CreateFolder(ctx, "owner", "legacy-create", "Different"); !errors.Is(err, f.ErrConflict) {
-		t.Fatalf("different request: %v", err)
+	if _, err = x.s.CreateFolder(ctx, "owner", "create", "Different"); !errors.Is(err, f.ErrConflict) || f.ErrorReason(err) != f.ReasonIdempotencyConflict {
+		t.Fatalf("same key with a different normalized name: %v", err)
 	}
 	var writes int
-	if err = x.db.QueryRow("SELECT count(*) FROM favorites.events WHERE owner_key='owner'").Scan(&writes); err != nil || writes != 0 {
-		t.Fatalf("replay emitted %d events: %v", writes, err)
+	if err = x.db.QueryRow("SELECT count(*) FROM favorites.events WHERE owner_key='owner'").Scan(&writes); err != nil || writes != 2 {
+		t.Fatalf("expected one audit per operation, got %d: %v", writes, err)
 	}
 }
