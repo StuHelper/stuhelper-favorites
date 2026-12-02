@@ -101,14 +101,14 @@ func TestExportOwnFavoritesBoundedPaginationFolderFilterAndIsolation(t *testing.
 	}
 
 	allItems := append(page1.JSON200.Items, page2.JSON200.Items...)
-	// Descending created_at order: exam-2025 (default ""), prof/zhang ("选课复习包"), old-alias ("选课复习包", canonical "course").
+	// Descending created_at order: exam-2025 (default ""), prof/zhang ("选课复习包"), course ("选课复习包").
 	if allItems[0].TargetId != "exam-2025" || allItems[0].TargetPath != "" || allItems[0].FolderName != "" {
 		t.Fatal("unexpected resource export item", allItems[0])
 	}
 	if allItems[1].TargetId != "prof/zhang" || allItems[1].TargetPath != "" || allItems[1].FolderName != "选课复习包" {
 		t.Fatal("unexpected teacher export item", allItems[1])
 	}
-	if allItems[2].TargetId != "old-alias" || allItems[2].CanonicalTargetId != "course" || allItems[2].TargetPath != "" || allItems[2].FolderName != "选课复习包" {
+	if allItems[2].TargetId != "course" || allItems[2].TargetPath != "" || allItems[2].FolderName != "选课复习包" {
 		t.Fatal("unexpected alias course export item", allItems[2])
 	}
 
@@ -129,7 +129,7 @@ func TestExportOwnFavoritesBoundedPaginationFolderFilterAndIsolation(t *testing.
 		FolderId: &pack.ID,
 		Kind:     &kindCourse,
 	})
-	if err != nil || filtered.StatusCode() != http.StatusOK || filtered.JSON200 == nil || len(filtered.JSON200.Folders) != 1 || len(filtered.JSON200.Items) != 1 || filtered.JSON200.Items[0].TargetId != "old-alias" {
+	if err != nil || filtered.StatusCode() != http.StatusOK || filtered.JSON200 == nil || len(filtered.JSON200.Folders) != 1 || len(filtered.JSON200.Items) != 1 || filtered.JSON200.Items[0].TargetId != "course" {
 		t.Fatal(err, filtered)
 	}
 

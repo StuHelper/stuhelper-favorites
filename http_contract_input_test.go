@@ -80,7 +80,7 @@ func TestHTTPContractEncodingInputBoundariesAndSDKCompatibility(t *testing.T) {
 	}
 
 	// Encoded %2F in path parameter {id} must be unescaped as part of {id} (yielding 404 owned record not found, or handled by service, rather than wrong route split).
-	if _, err := x.db.Exec(`INSERT INTO favorites.items(owner_key,id,kind,target_id,canonical_target_id,title,folder_id,revision,created_at) VALUES('alice','item/slash','resource','res-slash','res-slash','Slash Title',$1,1,now())`, addComma.JSON200.FolderId); err != nil {
+	if _, err := x.db.Exec(`INSERT INTO favorites.items(owner_key,id,kind,canonical_target_id,title,folder_id,revision,created_at) VALUES('alice','item/slash','resource','res-slash','Slash Title',$1,1,now())`, addComma.JSON200.FolderId); err != nil {
 		t.Fatal(err)
 	}
 	rmSlash, err := client.RemoveFavoriteWithResponse(ctx, "item/slash", &sdk.RemoveFavoriteParams{IdempotencyKey: "sdk-rm-slash"}, sdk.Revision{Revision: 1})

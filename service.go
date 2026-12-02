@@ -331,7 +331,11 @@ func (s *Service) storeFavorite(ctx context.Context, owner, key string, in Add, 
 				old.Revision++
 				return old, tx.SaveItem(old)
 			}
-			old, e := tx.Target(in.Kind, in.TargetID)
+			targetID := in.TargetID
+			if needResolve {
+				targetID = resolved.ID
+			}
+			old, e := tx.Target(in.Kind, targetID)
 			if e == nil {
 				return reuse(old)
 			}
@@ -350,17 +354,6 @@ func (s *Service) storeFavorite(ctx context.Context, owner, key string, in Add, 
 			if !needResolve {
 				return Item{}, errRetryResolve
 			}
-			if lookup, ok := tx.(interface {
-				CanonicalTarget(string, string) (Item, error)
-			}); ok {
-				old, e := lookup.CanonicalTarget(in.Kind, resolved.ID)
-				if e == nil {
-					return reuse(old)
-				}
-				if !errors.Is(e, ErrNotFound) {
-					return Item{}, e
-				}
-			}
 			n, e := tx.ItemCount()
 			if e != nil {
 				return Item{}, e
@@ -375,7 +368,7 @@ func (s *Service) storeFavorite(ctx context.Context, owner, key string, in Add, 
 				}
 			}
 
-			v := Item{ID: id(), Kind: in.Kind, TargetID: in.TargetID, Title: resolved.Title, CanonicalTargetID: resolved.ID, FolderID: folder.ID, Revision: 1, CreatedAt: now}
+			v := Item{ID: id(), Kind: in.Kind, TargetID: targetID, Title: resolved.Title, FolderID: folder.ID, Revision: 1, CreatedAt: now}
 			return v, tx.SaveItem(v)
 		})
 		if !errors.Is(e, errRetryResolve) {
@@ -429,13 +422,6 @@ func (s *Service) RemoveTarget(ctx context.Context, owner, key string, in Target
 	}
 	return mutation(ctx, s, owner, key, "target.remove", in, func(tx Transaction) (Removed, error) {
 		old, e := tx.Target(in.Kind, in.TargetID)
-		if errors.Is(e, ErrNotFound) {
-			if lookup, ok := tx.(interface {
-				CanonicalTarget(string, string) (Item, error)
-			}); ok {
-				old, e = lookup.CanonicalTarget(in.Kind, in.TargetID)
-			}
-		}
 		if errors.Is(e, ErrNotFound) {
 			return Removed{ID: "", Removed: false}, nil
 		}

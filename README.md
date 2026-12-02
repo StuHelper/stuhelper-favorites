@@ -1,7 +1,7 @@
 ---
 type: index
 status: Accepted
-updated: 2026-11-21
+updated: 2026-12-02
 ---
 
 # StuHelper Favorites
@@ -22,7 +22,7 @@ HTTP 接口见 [OpenAPI](contracts/favorites.openapi.json)，Go 与 TypeScript S
 
 同一账号、种类和规范目标只保存一条收藏，每条收藏属于一个收藏夹。`POST /api/v1/favorites/items` 重复添加时返回已有记录。若指定的收藏夹与已有记录不同，则返回 409。
 
-`POST /api/v1/favorites/targets/set` 可按目标添加或移动收藏，省略收藏夹表示使用默认夹。`POST /api/v1/favorites/targets/remove` 按种类和目标 ID 幂等取消，目标未收藏时返回 `removed=false`。
+`POST /api/v1/favorites/targets/set` 可按目标添加或移动收藏，省略收藏夹表示使用默认夹。`POST /api/v1/favorites/targets/remove` 按种类和规范目标 ID 幂等取消，目标未收藏时返回 `removed=false`。
 
 个人中心可通过 `/items/{id}/move` 移动单条收藏，或用 `/items/batch-move` 和 `/items/batch-remove` 原子处理最多 100 条。普通收藏夹删除时，收藏原子移入默认夹并增加修订。默认上限为每账号 200 个收藏夹和 10000 条收藏，超过上限返回 409。
 
@@ -36,15 +36,17 @@ HTTP 接口见 [OpenAPI](contracts/favorites.openapi.json)，Go 与 TypeScript S
 
 列表每页最多 100 条，单值查询参数拒绝重复。收藏支持按收藏夹、种类、目标 ID 和标题筛选，按新增时间或标题排序。游标绑定账号、筛选和排序。收藏夹列表按默认标记、位置、创建时间及 ID 排序，普通读路径使用只读查询。
 
-`GET /api/v1/favorites/items?kind=course&target_ids=course-a,course-b` 返回本人对应收藏。`target_ids` 须与 `kind` 一起提供，先按字面量逗号切分，再逐项 URL 解码。
+`GET /api/v1/favorites/items?kind=course&target_ids=course-a,course-b` 使用规范目标 ID 查询本人收藏。`target_ids` 须与 `kind` 一起提供，先按字面量逗号切分，再逐项 URL 解码。保存时以目录返回的规范 ID 识别目标，回执和查询返回同一 ID。
 
 每次最多 100 项，每项 1 至 200 个 Unicode 码点。空项、首尾空白或重复传入 `target_ids` 参数返回 400。重复 ID 只查询一次，并与其他筛选取交集。
 
-`Service.CourseReferences` 接受 1 至 100 个目标 ID，返回本人收藏中匹配的课程目标 ID，结果有序且去重。
+`Service.CourseReferences` 接受 1 至 100 个规范目标 ID，返回本人收藏中匹配的课程目标 ID，结果有序且去重。
 
 `GET /api/v1/favorites/export` 提供本人收藏夹和收藏快照。每页最多返回 `limit` 个收藏夹和 `limit` 条收藏，默认 200，上限 500。收藏项附带收藏夹名称、规范目标 ID 及路径，可按收藏夹和种类筛选。导出游标绑定账号与筛选条件。
 
 每页在一个只读事务中读取两组数据，使用同一续页游标。持续读取到 `next` 缺省为止，可取得筛选范围内的收藏夹（含空夹）和匹配收藏。
+
+导出链接由所属模块按当前可见性提供。下线或撤权的目标保留收藏快照，路径为空。未装配资料模块时，导出的资料也只保留收藏快照。
 
 ## 写入与保留
 

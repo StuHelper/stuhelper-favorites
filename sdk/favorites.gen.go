@@ -275,15 +275,16 @@ type Export struct {
 
 // ExportItem defines model for ExportItem.
 type ExportItem struct {
-	CanonicalTargetId string         `json:"canonical_target_id"`
-	CreatedAt         time.Time      `json:"created_at"`
-	FolderId          string         `json:"folder_id"`
-	FolderName        string         `json:"folder_name"`
-	Id                string         `json:"id"`
-	Kind              ExportItemKind `json:"kind"`
-	TargetId          string         `json:"target_id"`
+	CreatedAt  time.Time      `json:"created_at"`
+	FolderId   string         `json:"folder_id"`
+	FolderName string         `json:"folder_name"`
+	Id         string         `json:"id"`
+	Kind       ExportItemKind `json:"kind"`
 
-	// TargetPath 课程、教师返回当前可访问目标的规范短地址。目标已下线、已撤权或不可见时 target_path 为空字符串，收藏元数据继续导出。资源使用 /resources/items/{id}。
+	// TargetId 所收藏对象的规范目标 ID。
+	TargetId string `json:"target_id"`
+
+	// TargetPath 可读的课程和教师使用短地址，可读的资料使用 /resources/items/{id}。目标已下线、已撤权或不可见时，路径为空字符串，收藏元数据继续导出。
 	TargetPath string `json:"target_path"`
 	Title      string `json:"title"`
 }
@@ -318,8 +319,10 @@ type Item struct {
 	Id        string    `json:"id"`
 	Kind      ItemKind  `json:"kind"`
 	Revision  int64     `json:"revision"`
-	TargetId  string    `json:"target_id"`
-	Title     string    `json:"title"`
+
+	// TargetId 所收藏对象的规范目标 ID。
+	TargetId string `json:"target_id"`
+	Title    string `json:"title"`
 }
 
 // ItemKind defines model for Item.Kind.
@@ -420,7 +423,7 @@ type ListFavoritesParams struct {
 	Q        *string                  `form:"q,omitempty" json:"q,omitempty"`
 	Sort     *ListFavoritesParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
 
-	// TargetIds 逗号分隔的目标 ID，必须同时提供 kind。最多 100 项，每项为 1 至 200 个 Unicode 码点且无首尾空白；空项和重复参数返回 400。重复 ID 按一个目标查询。仅返回本人的收藏记录，并与其他筛选条件取交集；沿用 limit 与 after 分页。
+	// TargetIds 逗号分隔的规范目标 ID，必须同时提供 kind。最多 100 项，每项为 1 至 200 个 Unicode 码点且无首尾空白。空项和重复参数返回 400。重复 ID 按一个目标查询。结果仅含本人收藏，与其他筛选取交集，沿用 limit 与 after 分页。
 	TargetIds *[]string `form:"target_ids,omitempty" json:"target_ids,omitempty"`
 }
 

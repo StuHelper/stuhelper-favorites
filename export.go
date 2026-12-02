@@ -11,15 +11,14 @@ import (
 )
 
 type ExportItem struct {
-	ID                string    `json:"id"`
-	Kind              string    `json:"kind"`
-	TargetID          string    `json:"target_id"`
-	CanonicalTargetID string    `json:"canonical_target_id"`
-	TargetPath        string    `json:"target_path"`
-	Title             string    `json:"title"`
-	FolderID          string    `json:"folder_id"`
-	FolderName        string    `json:"folder_name"`
-	CreatedAt         time.Time `json:"created_at"`
+	ID         string    `json:"id"`
+	Kind       string    `json:"kind"`
+	TargetID   string    `json:"target_id"`
+	TargetPath string    `json:"target_path"`
+	Title      string    `json:"title"`
+	FolderID   string    `json:"folder_id"`
+	FolderName string    `json:"folder_name"`
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 type Export struct {
@@ -71,7 +70,7 @@ func (s *Service) exportPaths(ctx context.Context, owner string, items []ExportI
 		for batch := range slices.Chunk(byKind[kind], 100) {
 			ids := make([]string, len(batch))
 			for i, entry := range batch {
-				ids[i] = entry.CanonicalTargetID
+				ids[i] = entry.TargetID
 			}
 			call, cancel := context.WithTimeout(ctx, 3*time.Second)
 			addresses, err := port.VisibleAddresses(call, owner, kind, ids)
@@ -83,7 +82,7 @@ func (s *Service) exportPaths(ctx context.Context, owner string, items []ExportI
 				return err
 			}
 			for _, entry := range batch {
-				if address := addresses[entry.CanonicalTargetID]; address != "" {
+				if address := addresses[entry.TargetID]; address != "" {
 					entry.TargetPath = targetPath(kind, address)
 				}
 			}

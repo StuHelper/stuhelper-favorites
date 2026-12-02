@@ -105,7 +105,7 @@ func TestBatchMoveRemoveAtomicityActivityAggregationAndOwnerQuotas(t *testing.T)
 	}); !errors.Is(err, f.ErrNotFound) {
 		t.Fatal("expected 404 for foreign item in batch move", err)
 	}
-	checkUnmoved, err := x.s.List(ctx, "alice", f.Filter{Kind: "course", TargetIDs: []string{"old-alias"}, Limit: 10})
+	checkUnmoved, err := x.s.List(ctx, "alice", f.Filter{Kind: "course", TargetIDs: []string{"course"}, Limit: 10})
 	if err != nil || checkUnmoved.Items[0].FolderID != defFolder.ID || checkUnmoved.Items[0].Revision != 1 {
 		t.Fatal("failed batch move left partial update", checkUnmoved, err)
 	}
@@ -287,8 +287,6 @@ func TestBatchRemovalCoalescesLegacyCanonicalDuplicates(t *testing.T) {
 	}
 	duplicate := first
 	duplicate.ID = "old-duplicate"
-	duplicate.TargetID = "course"
-	duplicate.CanonicalTargetID = "course"
 	if err = x.repo.Transaction(ctx, "owner", func(tx f.Transaction) error { return tx.SaveItem(duplicate) }); err != nil {
 		t.Fatal(err)
 	}

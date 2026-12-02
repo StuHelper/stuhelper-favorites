@@ -127,7 +127,7 @@ func TestGeneratedSDKRoutesCourseReferencesTimeoutAndOutboxLag(t *testing.T) {
 	if _, err := x.db.Exec(`INSERT INTO favorites.folders(owner_key,id,name,is_default,revision) VALUES('alice','folder/slash','斜杠夹',false,1)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := x.db.Exec(`INSERT INTO favorites.items(owner_key,id,kind,target_id,canonical_target_id,title,folder_id,revision,created_at) VALUES('alice','item/slash','resource','res-slash','res-slash','Title','folder/slash',1,$1)`, now); err != nil {
+	if _, err := x.db.Exec(`INSERT INTO favorites.items(owner_key,id,kind,canonical_target_id,title,folder_id,revision,created_at) VALUES('alice','item/slash','resource','res-slash','Title','folder/slash',1,$1)`, now); err != nil {
 		t.Fatal(err)
 	}
 	rmSlash, err := alice.RemoveFavoriteWithResponse(ctx, "item/slash", &sdk.RemoveFavoriteParams{IdempotencyKey: "sdk-rm-slash"}, sdk.Revision{Revision: 1})

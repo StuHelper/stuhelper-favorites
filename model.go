@@ -71,14 +71,13 @@ type Folder struct {
 	Default    bool       `json:"is_default"`
 }
 type Item struct {
-	CanonicalTargetID string    `json:"-"`
-	ID                string    `json:"id"`
-	Kind              string    `json:"kind"`
-	TargetID          string    `json:"target_id"`
-	Title             string    `json:"title"`
-	FolderID          string    `json:"folder_id"`
-	Revision          int64     `json:"revision"`
-	CreatedAt         time.Time `json:"created_at"`
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	TargetID  string    `json:"target_id"`
+	Title     string    `json:"title"`
+	FolderID  string    `json:"folder_id"`
+	Revision  int64     `json:"revision"`
+	CreatedAt time.Time `json:"created_at"`
 }
 type Folders struct {
 	Items []Folder `json:"items"`
