@@ -64,7 +64,7 @@ func (t *transaction) removeOwnerActivity(at time.Time) error {
 	// Sort exactly like ActivityID, including the slash following the unpadded base64url.
 	_, err := t.tx.ExecContext(t.ctx, `DECLARE closing_activity NO SCROLL CURSOR FOR
    SELECT kind,target,-count(*) FROM (
-       SELECT kind,coalesce(nullif(canonical_target_id,''),target_id) AS target
+       SELECT kind,canonical_target_id AS target
        FROM favorites.items WHERE owner_key=$1 AND kind IN ('course','teacher')
    ) items GROUP BY kind,target
    ORDER BY (kind || '/' || translate(encode(convert_to(target,'UTF8'),'base64'), '+/=' || chr(10),'-_') || '/') COLLATE "C"`, t.owner)

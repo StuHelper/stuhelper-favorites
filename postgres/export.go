@@ -70,14 +70,14 @@ func (r *Repository) ExportFavorites(ctx context.Context, owner, folderID, kind 
 		}
 	}
 
-	itemRows, e := tx.QueryContext(ctx, `SELECT i.id,i.kind,i.target_id,COALESCE(NULLIF(i.canonical_target_id,''),i.target_id),i.title,i.folder_id,fld.name,i.created_at FROM favorites.items i JOIN favorites.folders fld ON fld.owner_key=i.owner_key AND fld.id=i.folder_id WHERE i.owner_key=$1 AND NOT $7 AND ($2='' OR i.folder_id=$2) AND ($3='' OR i.kind=$3) AND ($4='' OR i.created_at<$5 OR (i.created_at=$5 AND i.id>$4)) AND $5::timestamptz IS NOT NULL ORDER BY i.created_at DESC,i.id ASC LIMIT $6`, owner, folderID, kind, pos.ID, pos.CreatedAt, limit, pos.ItemsDone)
+	itemRows, e := tx.QueryContext(ctx, `SELECT i.id,i.kind,i.canonical_target_id,i.title,i.folder_id,fld.name,i.created_at FROM favorites.items i JOIN favorites.folders fld ON fld.owner_key=i.owner_key AND fld.id=i.folder_id WHERE i.owner_key=$1 AND NOT $7 AND ($2='' OR i.folder_id=$2) AND ($3='' OR i.kind=$3) AND ($4='' OR i.created_at<$5 OR (i.created_at=$5 AND i.id>$4)) AND $5::timestamptz IS NOT NULL ORDER BY i.created_at DESC,i.id ASC LIMIT $6`, owner, folderID, kind, pos.ID, pos.CreatedAt, limit, pos.ItemsDone)
 	if e != nil {
 		return nil, nil, safe(e)
 	}
 	items := []f.ExportItem{}
 	for itemRows.Next() {
 		var v f.ExportItem
-		if err := itemRows.Scan(&v.ID, &v.Kind, &v.TargetID, &v.CanonicalTargetID, &v.Title, &v.FolderID, &v.FolderName, &v.CreatedAt); err != nil {
+		if err := itemRows.Scan(&v.ID, &v.Kind, &v.TargetID, &v.Title, &v.FolderID, &v.FolderName, &v.CreatedAt); err != nil {
 			itemRows.Close()
 			return nil, nil, safe(err)
 		}

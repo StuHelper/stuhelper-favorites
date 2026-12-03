@@ -133,15 +133,15 @@ func TestActivityFavoriteWriteAndClosureRollbackWithOutbox(t *testing.T) {
 	}
 }
 
-func TestActivityFavoritesUseCanonicalTargetWithoutChangingOwnReceipt(t *testing.T) {
+func TestActivityAndFavoriteReceiptUseSameCanonicalTarget(t *testing.T) {
 	x := setup(t)
 	ctx := context.Background()
 	item, e := x.s.Add(ctx, "owner", "alias", f.Add{Kind: "course", TargetID: "old-alias"})
 	if e != nil {
 		t.Fatal(e)
 	}
-	if item.TargetID != "old-alias" {
-		t.Fatal("own receipt target changed", item)
+	if item.TargetID != "course" {
+		t.Fatal("favorite receipt did not use canonical target", item)
 	}
 	d, e := x.repo.ReadActivity(ctx, f.ActivityID("course", "course", x.s.Now()))
 	if e != nil || d.Target.ID != "course" || d.Metrics["favorites"] != 1 {

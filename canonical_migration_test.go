@@ -2,6 +2,7 @@ package favorites_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -13,6 +14,55 @@ import (
 	"github.com/StuHelper/stuhelper-favorites/postgres"
 	"github.com/StuHelper/stuhelper-favorites/postgres/testdb"
 )
+
+func TestLegacyStoredAliasesUseCanonicalFavoriteIdentity(t *testing.T) {
+	x := setup(t)
+	ctx := context.Background()
+	requestDigest := fmt.Sprintf("%x", sha256.Sum256([]byte(`["item.add",{"kind":"course","target_id":"old-alias"}]`)))
+	if _, err := x.db.Exec(`
+ALTER TABLE favorites.items ADD COLUMN IF NOT EXISTS target_id text;
+INSERT INTO favorites.owners(owner_key) VALUES('alice'),('bob');
+INSERT INTO favorites.folders(owner_key,id,name,is_default,revision) VALUES('alice','folder','',true,1),('bob','folder','',true,1);
+INSERT INTO favorites.items(owner_key,id,kind,target_id,canonical_target_id,title,folder_id,revision,created_at)
+VALUES ('alice','original','course','old-alias','course','Original snapshot','folder',3,'2026-11-01T00:00:00Z'),
+       ('bob','foreign','course','old-alias','course','Foreign snapshot','folder',1,'2026-11-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.db.Exec(`INSERT INTO favorites.requests(owner_key,key,digest,result)
+VALUES('alice','old-key',$1,'{"id":"original","kind":"course","target_id":"old-alias","title":"Original snapshot","folder_id":"folder","revision":3,"created_at":"2026-11-01T00:00:00Z"}')`, requestDigest); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := postgres.Migrate(ctx, x.db); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	x.source.state.Store(1)
+	filter := f.Filter{Kind: "course", TargetIDs: []string{"course"}, Limit: 10}
+	assertCanonical := func(items []f.Item, err error) {
+		t.Helper()
+		if err != nil || len(items) != 1 || items[0].ID != "original" || items[0].TargetID != "course" || items[0].Title != "Original snapshot" || items[0].FolderID != "folder" || items[0].Revision != 3 {
+			t.Fatal(items, err)
+		}
+	}
+	list, err := x.s.List(ctx, "alice", filter)
+	assertCanonical(list.Items, err)
+	if err := x.repo.Transaction(ctx, "alice", func(tx f.Transaction) error {
+		assertCanonical(tx.Items(filter, f.Position{}))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := x.s.Add(ctx, "alice", "old-key", f.Add{Kind: "course", TargetID: "old-alias"})
+	assertCanonical([]f.Item{replay}, err)
+	canonical, err := x.s.Add(ctx, "alice", "canonical-add", f.Add{Kind: "course", TargetID: "course"})
+	assertCanonical([]f.Item{canonical}, err)
+	references, err := x.s.CourseReferences(ctx, "alice", []string{"course", "old-alias"})
+	if err != nil || len(references) != 1 || references[0] != "course" || x.source.calls.Load() != 0 {
+		t.Fatal(references, err, x.source.calls.Load())
+	}
+}
 
 func TestCanonicalTargetDeduplicationAndLegacyMigration(t *testing.T) {
 	x := setup(t)
@@ -30,8 +80,12 @@ func TestCanonicalTargetDeduplicationAndLegacyMigration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected existing item on canonical duplicate, got err=%v", err)
 	}
-	if second.ID != first.ID || second.TargetID != "old-alias" {
+	if second.ID != first.ID || second.TargetID != "course" {
 		t.Fatalf("expected original receipt %+v, got %+v", first, second)
+	}
+	list, err := x.s.List(ctx, "alice", f.Filter{Kind: "course", TargetIDs: []string{"course"}, Limit: 10})
+	if err != nil || len(list.Items) != 1 || list.Items[0].ID != first.ID || list.Items[0].TargetID != "course" {
+		t.Fatalf("canonical lookup should return the existing favorite: %+v %v", list, err)
 	}
 	otherFolder, err := x.s.CreateFolder(ctx, "alice", "mk-folder", "备选")
 	if err != nil {
@@ -49,8 +103,8 @@ func TestCanonicalTargetDeduplicationAndLegacyMigration(t *testing.T) {
 		t.Fatalf("expected canonical activity favorites=1, got %+v (err=%v)", act, err)
 	}
 
-	// Database-level partial unique index must also reject direct duplicate canonical_target_id inserts.
-	if _, err := x.db.Exec(`INSERT INTO favorites.items(owner_key,id,kind,target_id,canonical_target_id,title,folder_id,revision,created_at) VALUES('alice','manual-dup','course','another-alias','course','Title', $1, 1, now())`, first.FolderID); err == nil {
+	// Database-level unique index must also reject direct duplicate canonical_target_id inserts.
+	if _, err := x.db.Exec(`INSERT INTO favorites.items(owner_key,id,kind,canonical_target_id,title,folder_id,revision,created_at) VALUES('alice','manual-dup','course','course','Title', $1, 1, now())`, first.FolderID); err == nil {
 		t.Fatal("expected unique index violation on duplicate (owner_key, kind, canonical_target_id)")
 	}
 
@@ -117,19 +171,6 @@ INSERT INTO favorites.items(owner_key,id,kind,target_id,title,folder_id,revision
 		t.Fatalf("CloseOwner after legacy migration failed: %v", err)
 	}
 
-	// A-03 Part 2: Defense-in-depth fallback when canonical_target_id is empty string.
-	if _, err := legacyOwner.Exec(`ALTER TABLE favorites.items DROP CONSTRAINT IF EXISTS favorites_items_canonical_check`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := legacyOwner.Exec(`INSERT INTO favorites.owners(owner_key) VALUES('empty-c1'),('empty-c2'); INSERT INTO favorites.folders(owner_key,id,name,is_default,revision) VALUES('empty-c1','f1','',true,1),('empty-c2','f2','',true,1); INSERT INTO favorites.items(owner_key,id,kind,target_id,canonical_target_id,title,folder_id,revision,created_at) VALUES('empty-c1','i1','course','fallback-c1','','Fallback 1','f1',1,now()),('empty-c2','i2','course','fallback-c2','','Fallback 2','f2',1,now())`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := legacySvc.Remove(ctx, "empty-c1", "rm-empty", "i1", 1); err != nil {
-		t.Fatalf("DeleteItem failed on empty canonical_target_id: %v", err)
-	}
-	if err := legacySvc.CloseOwner(ctx, "empty-c2", "55555555-5555-4555-8555-555555555555"); err != nil {
-		t.Fatalf("CloseOwner failed on empty canonical_target_id: %v", err)
-	}
 }
 
 func TestMigrationKeepsOldestCanonicalFavoritePerOwner(t *testing.T) {
@@ -139,10 +180,10 @@ func TestMigrationKeepsOldestCanonicalFavoritePerOwner(t *testing.T) {
  INSERT INTO favorites.owners(owner_key) VALUES('one'),('two');
  INSERT INTO favorites.folders(owner_key,id,name,is_default,revision)
  VALUES('one','a','',true,1),('one','b','other',false,1),('two','a','',true,1);
- INSERT INTO favorites.items(owner_key,id,kind,target_id,canonical_target_id,title,folder_id,revision,created_at)
- VALUES('one','old','course','alias','canonical','snapshot','a',3,'2024-01-01'),
- ('one','new','course','canonical','canonical','new','b',1,'2024-01-02'),
- ('two','other','course','canonical','canonical','snapshot','a',1,'2024-01-01')`)
+ INSERT INTO favorites.items(owner_key,id,kind,canonical_target_id,title,folder_id,revision,created_at)
+ VALUES('one','old','course','canonical','snapshot','a',3,'2024-01-01'),
+ ('one','new','course','canonical','new','b',1,'2024-01-02'),
+ ('two','other','course','canonical','snapshot','a',1,'2024-01-01')`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,11 +218,9 @@ func TestCanonicalMigrationPublishesDuplicateRemoval(t *testing.T) {
 	if _, err = x.db.Exec("DROP INDEX favorites.favorites_items_canonical"); err != nil {
 		t.Fatal(err)
 	}
-	// Replay a pre-upgrade save using the old uniqueness rule on the requested target.
+	// Simulate a pre-upgrade duplicate no longer allowed by the unique constraint.
 	dup := first
 	dup.ID = "later"
-	dup.TargetID = "course"
-	dup.CanonicalTargetID = "course"
 	dup.CreatedAt = first.CreatedAt.Add(time.Microsecond)
 	if err = x.repo.Transaction(ctx, "owner", func(tx f.Transaction) error { return tx.SaveItem(dup) }); err != nil {
 		t.Fatal(err)

@@ -71,14 +71,13 @@ type Folder struct {
 	Default    bool       `json:"is_default"`
 }
 type Item struct {
-	CanonicalTargetID string    `json:"-"`
-	ID                string    `json:"id"`
-	Kind              string    `json:"kind"`
-	TargetID          string    `json:"target_id"`
-	Title             string    `json:"title"`
-	FolderID          string    `json:"folder_id"`
-	Revision          int64     `json:"revision"`
-	CreatedAt         time.Time `json:"created_at"`
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	TargetID  string    `json:"target_id"`
+	Title     string    `json:"title"`
+	FolderID  string    `json:"folder_id"`
+	Revision  int64     `json:"revision"`
+	CreatedAt time.Time `json:"created_at"`
 }
 type Folders struct {
 	Items []Folder `json:"items"`
@@ -109,12 +108,16 @@ type Removed struct {
 	ID      string `json:"id"`
 	Removed bool   `json:"removed"`
 }
+type ItemRevision struct {
+	ID       string `json:"id"`
+	Revision int64  `json:"revision"`
+}
 type BatchMove struct {
-	FolderID string   `json:"folder_id"`
-	IDs      []string `json:"ids"`
+	FolderID string         `json:"folder_id"`
+	Items    []ItemRevision `json:"items"`
 }
 type BatchRemove struct {
-	IDs []string `json:"ids"`
+	Items []ItemRevision `json:"items"`
 }
 type BatchRemoved struct {
 	IDs          []string `json:"ids"`
@@ -163,7 +166,7 @@ type Transaction interface {
 	Target(string, string) (Item, error)
 	Items(Filter, Position) ([]Item, error)
 	SaveItem(Item) error
-	MoveItems([]string, string) ([]Item, error)
+	MoveItems([]ItemRevision, string) ([]Item, error)
 	DeleteItem(string, time.Time) error
-	DeleteItems([]string, time.Time) ([]string, error)
+	DeleteItems([]ItemRevision, time.Time) ([]string, error)
 }

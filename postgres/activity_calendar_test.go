@@ -103,8 +103,8 @@ func TestActivityCalendarMigrationExactApproximateAndRollback(t *testing.T) {
 	legacyActivity(t, db, "with-item", "2026-10-31", 1, 1, midnightUTC, false)
 	exec(`INSERT INTO favorites.owners(owner_key) VALUES('legacy-owner');
       INSERT INTO favorites.folders(owner_key,id,name,is_default,revision) VALUES('legacy-owner','f','',true,1);
-      INSERT INTO favorites.items(owner_key,id,kind,target_id,canonical_target_id,title,folder_id,revision,created_at)
-        VALUES('legacy-owner','i','course','with-item','with-item','','f',1,'2026-10-31 16:00:00+00');
+      INSERT INTO favorites.items(owner_key,id,kind,canonical_target_id,title,folder_id,revision,created_at)
+        VALUES('legacy-owner','i','course','with-item','','f',1,'2026-10-31 16:00:00+00');
       ALTER TABLE favorites.activity_history ENABLE TRIGGER capture_activity_signed_count;
       ALTER TABLE favorites.outbox ENABLE TRIGGER track_activity_calendar`)
 	exec(`ALTER TABLE favorites.outbox ADD CONSTRAINT fail_switch
