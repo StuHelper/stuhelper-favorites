@@ -270,11 +270,11 @@ func (t *transaction) DeleteFolder(id, defaultID string) error {
 	return safe(e)
 }
 
-const columns = `id,kind,target_id,title,folder_id,revision,created_at,canonical_target_id`
+const columns = `id,kind,canonical_target_id,title,folder_id,revision,created_at`
 
 func item(row scanner) (f.Item, error) {
 	var v f.Item
-	e := row.Scan(&v.ID, &v.Kind, &v.TargetID, &v.Title, &v.FolderID, &v.Revision, &v.CreatedAt, &v.CanonicalTargetID)
+	e := row.Scan(&v.ID, &v.Kind, &v.TargetID, &v.Title, &v.FolderID, &v.Revision, &v.CreatedAt)
 	return v, safe(e)
 }
 func (t *transaction) Item(id string) (f.Item, error) {
@@ -286,19 +286,22 @@ func (t *transaction) ItemCount() (int, error) {
 	return n, safe(e)
 }
 func (t *transaction) Target(kind, target string) (f.Item, error) {
-	return item(t.tx.QueryRowContext(t.ctx, `SELECT `+columns+` FROM favorites.items WHERE owner_key=$1 AND kind=$2 AND target_id=$3`, t.owner, kind, target))
+	return item(t.tx.QueryRowContext(t.ctx, `SELECT `+columns+` FROM favorites.items WHERE owner_key=$1 AND kind=$2 AND canonical_target_id=$3`, t.owner, kind, target))
 }
-func (t *transaction) CanonicalTarget(kind, canonical string) (f.Item, error) {
-	return item(t.tx.QueryRowContext(t.ctx, `SELECT `+columns+` FROM favorites.items WHERE owner_key=$1 AND kind=$2 AND canonical_target_id=$3`, t.owner, kind, canonical))
-}
-func (t *transaction) Items(filter f.Filter, pos f.Position) ([]f.Item, error) {
+func itemsPageSQL(sort string) string {
 	order := `created_at DESC,id`
 	page := `($5='' OR created_at<$6 OR (created_at=$6 AND id>$5))`
-	if filter.Sort == "name" {
+	if sort == "name" {
 		order = `title COLLATE "C",id`
 		page = `($5='' OR title COLLATE "C">$7 COLLATE "C" OR (title=$7 AND id>$5))`
 	}
-	rows, e := t.tx.QueryContext(t.ctx, `SELECT `+columns+` FROM favorites.items WHERE owner_key=$1 AND ($2='' OR folder_id=$2) AND ($3='' OR kind=$3) AND ($4='' OR strpos(lower(title),lower($4))>0) AND `+page+` AND $6::timestamptz IS NOT NULL AND $7::text IS NOT NULL AND ($9::text[] IS NULL OR target_id=ANY($9::text[])) ORDER BY `+order+` LIMIT $8`, t.owner, filter.FolderID, filter.Kind, filter.Query, pos.ID, pos.CreatedAt, pos.Title, filter.Limit, filter.TargetIDs)
+	return `owner_key=$1 AND ($2='' OR folder_id=$2) AND ($3='' OR kind=$3)
+ AND ($4='' OR strpos(lower(title),lower($4))>0) AND ` + page + `
+ AND $6::timestamptz IS NOT NULL AND $7::text IS NOT NULL
+ AND ($9::text[] IS NULL OR canonical_target_id=ANY($9::text[])) ORDER BY ` + order + ` LIMIT $8`
+}
+func (t *transaction) Items(filter f.Filter, pos f.Position) ([]f.Item, error) {
+	rows, e := t.tx.QueryContext(t.ctx, `SELECT `+columns+` FROM favorites.items WHERE `+itemsPageSQL(filter.Sort), t.owner, filter.FolderID, filter.Kind, filter.Query, pos.ID, pos.CreatedAt, pos.Title, filter.Limit, filter.TargetIDs)
 	if e != nil {
 		return nil, safe(e)
 	}
@@ -314,26 +317,22 @@ func (t *transaction) Items(filter f.Filter, pos f.Position) ([]f.Item, error) {
 	return out, safe(rows.Err())
 }
 func (t *transaction) SaveItem(v f.Item) error {
-	canonical := v.CanonicalTargetID
-	if canonical == "" {
-		canonical = v.TargetID
-	}
 	var exists bool
 	if e := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM favorites.items WHERE owner_key=$1 AND id=$2)`, t.owner, v.ID).Scan(&exists); e != nil {
 		return safe(e)
 	}
-	_, e := t.tx.ExecContext(t.ctx, `INSERT INTO favorites.items(owner_key,`+columns+`) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(owner_key,id) DO UPDATE SET title=EXCLUDED.title,folder_id=EXCLUDED.folder_id,revision=EXCLUDED.revision`, t.owner, v.ID, v.Kind, v.TargetID, v.Title, v.FolderID, v.Revision, v.CreatedAt, canonical)
+	_, e := t.tx.ExecContext(t.ctx, `INSERT INTO favorites.items(owner_key,`+columns+`) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(owner_key,id) DO UPDATE SET title=EXCLUDED.title,folder_id=EXCLUDED.folder_id,revision=EXCLUDED.revision`, t.owner, v.ID, v.Kind, v.TargetID, v.Title, v.FolderID, v.Revision, v.CreatedAt)
 	if e != nil {
 		return safe(e)
 	}
 	if !exists && (v.Kind == "course" || v.Kind == "teacher") {
-		return t.changeActivity(v.Kind, canonical, 1, v.CreatedAt)
+		return t.changeActivity(v.Kind, v.TargetID, 1, v.CreatedAt)
 	}
 	return nil
 }
 func (t *transaction) DeleteItem(id string, at time.Time) error {
 	var kind, target string
-	e := t.tx.QueryRowContext(t.ctx, `DELETE FROM favorites.items WHERE owner_key=$1 AND id=$2 RETURNING kind,COALESCE(NULLIF(canonical_target_id,''),target_id)`, t.owner, id).Scan(&kind, &target)
+	e := t.tx.QueryRowContext(t.ctx, `DELETE FROM favorites.items WHERE owner_key=$1 AND id=$2 RETURNING kind,canonical_target_id`, t.owner, id).Scan(&kind, &target)
 	if e != nil {
 		return safe(e)
 	}
@@ -342,7 +341,35 @@ func (t *transaction) DeleteItem(id string, at time.Time) error {
 	}
 	return nil
 }
-func (t *transaction) MoveItems(ids []string, folderID string) ([]f.Item, error) {
+
+// The owner lock held by Transaction keeps these revisions stable through the write.
+func (t *transaction) checkBatchRevisions(expected []f.ItemRevision) ([]string, error) {
+	ids := make([]string, len(expected))
+	revisions := make([]int64, len(expected))
+	for i, item := range expected {
+		ids[i], revisions[i] = item.ID, item.Revision
+	}
+	var found, current int
+	err := t.tx.QueryRowContext(t.ctx, `SELECT count(*),count(*) FILTER (WHERE item.revision=expected.revision)
+ FROM unnest($2::text[],$3::bigint[]) AS expected(id,revision)
+ JOIN favorites.items AS item ON item.owner_key=$1 AND item.id=expected.id`, t.owner, ids, revisions).Scan(&found, &current)
+	if err != nil {
+		return nil, safe(err)
+	}
+	if found != len(expected) {
+		return nil, f.ErrNotFound
+	}
+	if current != found {
+		return nil, f.WithReason(f.ErrConflict, f.ReasonRevisionConflict)
+	}
+	return ids, nil
+}
+
+func (t *transaction) MoveItems(expected []f.ItemRevision, folderID string) ([]f.Item, error) {
+	ids, err := t.checkBatchRevisions(expected)
+	if err != nil {
+		return nil, err
+	}
 	rows, e := t.tx.QueryContext(t.ctx, `UPDATE favorites.items SET folder_id=$3,revision=CASE WHEN folder_id=$3 THEN revision ELSE revision+1 END WHERE owner_key=$1 AND id=ANY($2::text[]) RETURNING `+columns, t.owner, ids, folderID)
 	if e != nil {
 		return nil, safe(e)
@@ -370,21 +397,25 @@ func (t *transaction) MoveItems(ids []string, folderID string) ([]f.Item, error)
 	}
 	return out, nil
 }
-func (t *transaction) DeleteItems(ids []string, at time.Time) ([]string, error) {
-	rows, e := t.tx.QueryContext(t.ctx, `DELETE FROM favorites.items WHERE owner_key=$1 AND id=ANY($2::text[]) RETURNING id,kind,COALESCE(NULLIF(canonical_target_id,''),target_id)`, t.owner, ids)
+func (t *transaction) DeleteItems(expected []f.ItemRevision, at time.Time) ([]string, error) {
+	ids, err := t.checkBatchRevisions(expected)
+	if err != nil {
+		return nil, err
+	}
+	rows, e := t.tx.QueryContext(t.ctx, `DELETE FROM favorites.items WHERE owner_key=$1 AND id=ANY($2::text[]) RETURNING kind,canonical_target_id`, t.owner, ids)
 	if e != nil {
 		return nil, safe(e)
 	}
 	type bucketKey struct{ kind, target string }
 	counts := map[bucketKey]int64{}
-	deleted := make(map[string]struct{}, len(ids))
+	deleted := 0
 	for rows.Next() {
-		var id, kind, target string
-		if err := rows.Scan(&id, &kind, &target); err != nil {
+		var kind, target string
+		if err := rows.Scan(&kind, &target); err != nil {
 			rows.Close()
 			return nil, safe(err)
 		}
-		deleted[id] = struct{}{}
+		deleted++
 		if kind == "course" || kind == "teacher" {
 			counts[bucketKey{kind, target}]++
 		}
@@ -393,6 +424,9 @@ func (t *transaction) DeleteItems(ids []string, at time.Time) ([]string, error) 
 	rows.Close()
 	if e != nil {
 		return nil, safe(e)
+	}
+	if deleted != len(ids) {
+		return nil, f.ErrNotFound
 	}
 	type bucketDelta struct {
 		activityID   string
@@ -409,19 +443,13 @@ func (t *transaction) DeleteItems(ids []string, at time.Time) ([]string, error) 
 			return nil, err
 		}
 	}
-	out := make([]string, 0, len(deleted))
-	for _, id := range ids {
-		if _, ok := deleted[id]; ok {
-			out = append(out, id)
-		}
-	}
-	return out, nil
+	return ids, nil
 }
 func (r *Repository) CourseReferences(ctx context.Context, owner string, ids []string) ([]string, error) {
 	if !r.readyDB() {
 		return nil, f.ErrUnavailable
 	}
-	rows, e := r.DB.QueryContext(ctx, `SELECT DISTINCT target_id FROM favorites.items WHERE owner_key=$1 AND kind='course' AND target_id=ANY($2::text[]) ORDER BY target_id`, owner, ids)
+	rows, e := r.DB.QueryContext(ctx, `SELECT canonical_target_id FROM favorites.items WHERE owner_key=$1 AND kind='course' AND canonical_target_id=ANY($2::text[]) ORDER BY canonical_target_id`, owner, ids)
 	if e != nil {
 		return nil, safe(e)
 	}
@@ -441,7 +469,7 @@ func (r *Repository) NeedsTargetResolution(ctx context.Context, owner, key strin
 	err := r.DB.QueryRowContext(ctx, `SELECT
    EXISTS(SELECT FROM favorites.owners WHERE owner_key=$1 AND closure_id IS NOT NULL),
    EXISTS(SELECT FROM favorites.requests WHERE owner_key=$1 AND key=$2 AND created_at > now()-interval '24 hours')
-     OR EXISTS(SELECT FROM favorites.items WHERE owner_key=$1 AND kind=$3 AND target_id=$4),
+     OR EXISTS(SELECT FROM favorites.items WHERE owner_key=$1 AND kind=$3 AND canonical_target_id=$4),
    $5='' OR EXISTS(SELECT FROM favorites.folders WHERE owner_key=$1 AND id=$5)`,
 		owner, key, in.Kind, in.TargetID, in.FolderID).Scan(&closed, &known, &folderOK)
 	if err != nil {
@@ -485,42 +513,15 @@ func (r *Repository) ReadFolderPage(ctx context.Context, owner string, pos f.Fol
 	return result, true, safeOp("folders.commit_read", tx.Commit())
 }
 
-func (r *Repository) ReadFolders(ctx context.Context, owner, after string, limit int) ([]f.Folder, bool, error) {
-	rows, e := r.DB.QueryContext(ctx, `WITH state AS (SELECT COALESCE((SELECT closure_id IS NOT NULL FROM favorites.owners WHERE owner_key=$1),false) AS closed,EXISTS(SELECT 1 FROM favorites.folders WHERE owner_key=$1 AND is_default) AS initialized) SELECT state.closed,state.initialized,folder.id,folder.name,folder.is_default,folder.revision,folder.item_count FROM state LEFT JOIN LATERAL (SELECT id,name,is_default,revision,(SELECT count(*) FROM favorites.items item WHERE item.owner_key=favorites.folders.owner_key AND item.folder_id=favorites.folders.id) AS item_count FROM favorites.folders WHERE NOT state.closed AND state.initialized AND owner_key=$1 AND id>$2 ORDER BY id LIMIT $3) folder ON true`, owner, after, limit)
-	if e != nil {
-		return nil, false, safe(e)
-	}
-	defer rows.Close()
-	out := []f.Folder{}
-	initialized := false
-	for rows.Next() {
-		var closed bool
-		var id, name sql.NullString
-		var isDefault sql.NullBool
-		var revision, itemCount sql.NullInt64
-		if e = rows.Scan(&closed, &initialized, &id, &name, &isDefault, &revision, &itemCount); e != nil {
-			return nil, false, safe(e)
-		}
-		if closed {
-			return nil, false, f.WithReason(f.ErrForbidden, f.ReasonOwnerClosed)
-		}
-		if !initialized {
-			return nil, false, nil
-		}
-		if id.Valid {
-			out = append(out, f.Folder{ID: id.String, Name: name.String, Default: isDefault.Bool, Revision: revision.Int64, ItemCount: itemCount.Int64})
-		}
-	}
-	return out, initialized, safe(rows.Err())
-}
 func (r *Repository) ReadItems(ctx context.Context, owner string, filter f.Filter, pos f.Position) ([]f.Item, error) {
-	order := `created_at DESC,id`
-	page := `($5='' OR created_at<$6 OR (created_at=$6 AND id>$5))`
-	if filter.Sort == "name" {
-		order = `title COLLATE "C",id`
-		page = `($5='' OR title COLLATE "C">$7 COLLATE "C" OR (title=$7 AND id>$5))`
-	}
-	rows, e := r.DB.QueryContext(ctx, `WITH state AS (SELECT COALESCE((SELECT closure_id IS NOT NULL FROM favorites.owners WHERE owner_key=$1),false) AS closed,($2='' OR EXISTS(SELECT 1 FROM favorites.folders WHERE owner_key=$1 AND id=$2)) AS folder_ok) SELECT state.closed,state.folder_ok,item.id,item.kind,item.target_id,item.title,item.folder_id,item.revision,item.created_at,item.canonical_target_id FROM state LEFT JOIN LATERAL (SELECT `+columns+` FROM favorites.items WHERE NOT state.closed AND state.folder_ok AND owner_key=$1 AND ($2='' OR folder_id=$2) AND ($3='' OR kind=$3) AND ($4='' OR strpos(lower(title),lower($4))>0) AND `+page+` AND $6::timestamptz IS NOT NULL AND $7::text IS NOT NULL AND ($9::text[] IS NULL OR target_id=ANY($9::text[])) ORDER BY `+order+` LIMIT $8) item ON true`, owner, filter.FolderID, filter.Kind, filter.Query, pos.ID, pos.CreatedAt, pos.Title, filter.Limit, filter.TargetIDs)
+	rows, e := r.DB.QueryContext(ctx, `WITH state AS (
+ SELECT COALESCE((SELECT closure_id IS NOT NULL FROM favorites.owners WHERE owner_key=$1),false) AS closed,
+ ($2='' OR EXISTS(SELECT 1 FROM favorites.folders WHERE owner_key=$1 AND id=$2)) AS folder_ok
+)
+SELECT state.closed,state.folder_ok,item.*
+FROM state LEFT JOIN LATERAL (
+ SELECT `+columns+` FROM favorites.items WHERE NOT state.closed AND state.folder_ok AND `+itemsPageSQL(filter.Sort)+`
+) item ON true`, owner, filter.FolderID, filter.Kind, filter.Query, pos.ID, pos.CreatedAt, pos.Title, filter.Limit, filter.TargetIDs)
 	if e != nil {
 		return nil, safe(e)
 	}
@@ -528,10 +529,10 @@ func (r *Repository) ReadItems(ctx context.Context, owner string, filter f.Filte
 	out := []f.Item{}
 	for rows.Next() {
 		var closed, folderOK bool
-		var id, kind, targetID, title, folderID, canonical sql.NullString
+		var id, kind, targetID, title, folderID sql.NullString
 		var revision sql.NullInt64
 		var createdAt sql.NullTime
-		if e = rows.Scan(&closed, &folderOK, &id, &kind, &targetID, &title, &folderID, &revision, &createdAt, &canonical); e != nil {
+		if e = rows.Scan(&closed, &folderOK, &id, &kind, &targetID, &title, &folderID, &revision, &createdAt); e != nil {
 			return nil, safe(e)
 		}
 		if closed {
@@ -541,7 +542,7 @@ func (r *Repository) ReadItems(ctx context.Context, owner string, filter f.Filte
 			return nil, f.ErrNotFound
 		}
 		if id.Valid {
-			out = append(out, f.Item{ID: id.String, Kind: kind.String, TargetID: targetID.String, Title: title.String, FolderID: folderID.String, Revision: revision.Int64, CreatedAt: createdAt.Time, CanonicalTargetID: canonical.String})
+			out = append(out, f.Item{ID: id.String, Kind: kind.String, TargetID: targetID.String, Title: title.String, FolderID: folderID.String, Revision: revision.Int64, CreatedAt: createdAt.Time})
 		}
 	}
 	return out, safe(rows.Err())

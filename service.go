@@ -81,9 +81,6 @@ func digest(v any) string {
 	return hex.EncodeToString(h[:])
 }
 func mutation[T any](ctx context.Context, s *Service, owner, key, op string, in any, run func(Transaction) (T, error)) (T, error) {
-	return mutationWithLegacyInput(ctx, s, owner, key, op, in, nil, run)
-}
-func mutationWithLegacyInput[T any](ctx context.Context, s *Service, owner, key, op string, in, legacy any, run func(Transaction) (T, error)) (T, error) {
 	var out T
 	if !valid(owner, 2048) {
 		return out, ErrUnauthenticated
@@ -98,8 +95,7 @@ func mutationWithLegacyInput[T any](ctx context.Context, s *Service, owner, key,
 	e := s.Repo.Transaction(ctx, owner, func(tx Transaction) error {
 		saved, b, e := tx.Replay(key)
 		if e == nil {
-			// Receipts written before folder names were normalized hashed the trimmed input.
-			if saved != h && (legacy == nil || saved != digest([]any{op, legacy})) {
+			if saved != h {
 				return WithReason(ErrConflict, ReasonIdempotencyConflict)
 			}
 			if json.Unmarshal(b, &out) != nil {
@@ -130,7 +126,7 @@ func (s *Service) CreateFolder(ctx context.Context, owner, key, name string) (Fo
 	if !ok {
 		return Folder{}, ErrInput
 	}
-	return mutationWithLegacyInput(ctx, s, owner, key, "folder.create", normalized, strings.TrimSpace(name), func(tx Transaction) (Folder, error) {
+	return mutation(ctx, s, owner, key, "folder.create", normalized, func(tx Transaction) (Folder, error) {
 		n, e := tx.FolderCount()
 		if e != nil {
 			return Folder{}, e
@@ -147,10 +143,8 @@ func (s *Service) RenameFolder(ctx context.Context, owner, key, folder string, i
 	if !valid(folder, 200) || (!ok && strings.TrimSpace(in.Name) != "") || in.Revision < 1 {
 		return Folder{}, ErrInput
 	}
-	legacy := in
-	legacy.Name = strings.TrimSpace(in.Name)
 	in.Name = normalized
-	return mutationWithLegacyInput(ctx, s, owner, key, "folder.rename", []any{folder, in}, []any{folder, legacy}, func(tx Transaction) (Folder, error) {
+	return mutation(ctx, s, owner, key, "folder.rename", []any{folder, in}, func(tx Transaction) (Folder, error) {
 		v, e := tx.Folder(folder)
 		if e != nil {
 			return v, e
@@ -331,7 +325,11 @@ func (s *Service) storeFavorite(ctx context.Context, owner, key string, in Add, 
 				old.Revision++
 				return old, tx.SaveItem(old)
 			}
-			old, e := tx.Target(in.Kind, in.TargetID)
+			targetID := in.TargetID
+			if needResolve {
+				targetID = resolved.ID
+			}
+			old, e := tx.Target(in.Kind, targetID)
 			if e == nil {
 				return reuse(old)
 			}
@@ -350,17 +348,6 @@ func (s *Service) storeFavorite(ctx context.Context, owner, key string, in Add, 
 			if !needResolve {
 				return Item{}, errRetryResolve
 			}
-			if lookup, ok := tx.(interface {
-				CanonicalTarget(string, string) (Item, error)
-			}); ok {
-				old, e := lookup.CanonicalTarget(in.Kind, resolved.ID)
-				if e == nil {
-					return reuse(old)
-				}
-				if !errors.Is(e, ErrNotFound) {
-					return Item{}, e
-				}
-			}
 			n, e := tx.ItemCount()
 			if e != nil {
 				return Item{}, e
@@ -375,7 +362,7 @@ func (s *Service) storeFavorite(ctx context.Context, owner, key string, in Add, 
 				}
 			}
 
-			v := Item{ID: id(), Kind: in.Kind, TargetID: in.TargetID, Title: resolved.Title, CanonicalTargetID: resolved.ID, FolderID: folder.ID, Revision: 1, CreatedAt: now}
+			v := Item{ID: id(), Kind: in.Kind, TargetID: targetID, Title: resolved.Title, FolderID: folder.ID, Revision: 1, CreatedAt: now}
 			return v, tx.SaveItem(v)
 		})
 		if !errors.Is(e, errRetryResolve) {
@@ -430,13 +417,6 @@ func (s *Service) RemoveTarget(ctx context.Context, owner, key string, in Target
 	return mutation(ctx, s, owner, key, "target.remove", in, func(tx Transaction) (Removed, error) {
 		old, e := tx.Target(in.Kind, in.TargetID)
 		if errors.Is(e, ErrNotFound) {
-			if lookup, ok := tx.(interface {
-				CanonicalTarget(string, string) (Item, error)
-			}); ok {
-				old, e = lookup.CanonicalTarget(in.Kind, in.TargetID)
-			}
-		}
-		if errors.Is(e, ErrNotFound) {
 			return Removed{ID: "", Removed: false}, nil
 		}
 		if e != nil {
@@ -445,25 +425,29 @@ func (s *Service) RemoveTarget(ctx context.Context, owner, key string, in Target
 		return Removed{ID: old.ID, Removed: true}, tx.DeleteItem(old.ID, s.now())
 	})
 }
-func uniqueValidIDs(ids []string) ([]string, bool) {
-	if len(ids) < 1 || len(ids) > 100 {
+func validBatchItems(items []ItemRevision) ([]ItemRevision, bool) {
+	if len(items) < 1 || len(items) > 100 {
 		return nil, false
 	}
-	seen := make(map[string]struct{}, len(ids))
-	out := make([]string, 0, len(ids))
-	for _, item := range ids {
-		if !valid(item, 200) || strings.TrimSpace(item) != item {
+	seen := make(map[string]int64, len(items))
+	out := make([]ItemRevision, 0, len(items))
+	for _, item := range items {
+		if !valid(item.ID, 200) || strings.TrimSpace(item.ID) != item.ID || item.Revision < 1 {
 			return nil, false
 		}
-		if _, dup := seen[item]; !dup {
-			seen[item] = struct{}{}
-			out = append(out, item)
+		if revision, duplicate := seen[item.ID]; duplicate {
+			if revision != item.Revision {
+				return nil, false
+			}
+			continue
 		}
+		seen[item.ID] = item.Revision
+		out = append(out, item)
 	}
 	return out, true
 }
 func (s *Service) BatchMove(ctx context.Context, owner, key string, in BatchMove) (Items, error) {
-	ids, ok := uniqueValidIDs(in.IDs)
+	items, ok := validBatchItems(in.Items)
 	if !ok || !valid(in.FolderID, 200) || strings.TrimSpace(in.FolderID) != in.FolderID {
 		return Items{}, ErrInput
 	}
@@ -471,7 +455,7 @@ func (s *Service) BatchMove(ctx context.Context, owner, key string, in BatchMove
 		if _, e := tx.Folder(in.FolderID); e != nil {
 			return Items{}, e
 		}
-		moved, e := tx.MoveItems(ids, in.FolderID)
+		moved, e := tx.MoveItems(items, in.FolderID)
 		if e != nil {
 			return Items{}, e
 		}
@@ -479,12 +463,12 @@ func (s *Service) BatchMove(ctx context.Context, owner, key string, in BatchMove
 	})
 }
 func (s *Service) BatchRemove(ctx context.Context, owner, key string, in BatchRemove) (BatchRemoved, error) {
-	ids, ok := uniqueValidIDs(in.IDs)
+	items, ok := validBatchItems(in.Items)
 	if !ok {
 		return BatchRemoved{}, ErrInput
 	}
 	return mutation(ctx, s, owner, key, "item.batch_remove", in, func(tx Transaction) (BatchRemoved, error) {
-		removed, e := tx.DeleteItems(ids, s.now())
+		removed, e := tx.DeleteItems(items, s.now())
 		if e != nil {
 			return BatchRemoved{}, e
 		}

@@ -110,7 +110,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Create or move an own favorite by (kind, target_id). New targets check current content admission; already owned targets move atomically to folder_id (or the default folder when omitted) without re-checking admission or recounting public activity. */
+        /** @description 按目标添加或移动本人收藏。新收藏校验当前内容准入，并返回规范目标 ID。用规范目标 ID 移动已有收藏时，只检查本人归属，不重新检查准入或增加活动计数。省略 folder_id 表示移到默认夹。 */
         post: operations["setTargetFavorite"];
         delete?: never;
         options?: never;
@@ -127,7 +127,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Idempotently remove an own favorite by (kind, target_id). Returns removed=false with an empty id when the target is already absent. */
+        /** @description 按种类和规范目标 ID 幂等移除本人收藏。目标未收藏时，返回 removed=false 和空 id。 */
         post: operations["removeTargetFavorite"];
         delete?: never;
         options?: never;
@@ -144,7 +144,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Atomically move up to 100 own favorite items to a target folder in one transaction. Rolls back completely with 404 if the target folder or any item ID is not owned. */
+        /** @description 依请求中的每条期望修订，原子移动最多 100 条本人收藏。目标夹或任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。 */
         post: operations["batchMoveFavorites"];
         delete?: never;
         options?: never;
@@ -161,7 +161,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Atomically remove up to 100 own favorite items in one transaction, coalescing daily activity net changes per canonical target. */
+        /** @description 依请求中的每条期望修订，原子删除最多 100 条本人收藏，并合并同一规范目标的日活动变化。任一收藏不存在或不属于本人时，整批返回 404。任一修订过期时，整批返回 409 revision_conflict。 */
         post: operations["batchRemoveFavorites"];
         delete?: never;
         options?: never;
@@ -233,6 +233,7 @@ export interface components {
             id: string;
             /** @enum {string} */
             kind: "course" | "teacher" | "resource";
+            /** @description 所收藏对象的规范目标 ID。 */
             target_id: string;
             title: string;
             folder_id: string;
@@ -292,12 +293,19 @@ export interface components {
             kind: "course" | "teacher" | "resource";
             target_id: string;
         };
+        ItemRevision: {
+            id: string;
+            /** Format: int64 */
+            revision: number;
+        };
         BatchMove: {
-            ids: string[];
+            /** @description 同一收藏的重复条目必须使用相同修订，按一条处理。 */
+            items: components["schemas"]["ItemRevision"][];
             folder_id: string;
         };
         BatchRemove: {
-            ids: string[];
+            /** @description 同一收藏的重复条目必须使用相同修订，按一条处理。 */
+            items: components["schemas"]["ItemRevision"][];
         };
         BatchRemoved: {
             ids: string[];
@@ -308,9 +316,9 @@ export interface components {
             id: string;
             /** @enum {string} */
             kind: "course" | "teacher" | "resource";
+            /** @description 所收藏对象的规范目标 ID。 */
             target_id: string;
-            canonical_target_id: string;
-            /** @description 课程、教师返回当前可访问目标的规范短地址。目标已下线、已撤权或不可见时 target_path 为空字符串，收藏元数据继续导出。资源使用 /resources/items/{id}。 */
+            /** @description 可读的课程和教师使用短地址，可读的资料使用 /resources/items/{id}。目标已下线、已撤权或不可见时，路径为空字符串，收藏元数据继续导出。 */
             target_path: string;
             title: string;
             folder_id: string;
@@ -664,7 +672,7 @@ export interface operations {
                 folder_id?: string;
                 q?: string;
                 sort?: "newest" | "name";
-                /** @description 逗号分隔的目标 ID，必须同时提供 kind。最多 100 项，每项为 1 至 200 个 Unicode 码点且无首尾空白；空项和重复参数返回 400。重复 ID 按一个目标查询。仅返回本人的收藏记录，并与其他筛选条件取交集；沿用 limit 与 after 分页。 */
+                /** @description 逗号分隔的规范目标 ID，必须同时提供 kind。最多 100 项，每项为 1 至 200 个 Unicode 码点且无首尾空白。空项和重复参数返回 400。重复 ID 按一个目标查询。结果仅含本人收藏，与其他筛选取交集，沿用 limit 与 after 分页。 */
                 target_ids?: string[];
             };
             header?: never;

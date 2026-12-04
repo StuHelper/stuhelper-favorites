@@ -69,8 +69,8 @@ func TestClosureBatchesDatabaseRoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Import 300 items sharing a long prefix so cursor batches cross base64 line boundaries.
-	_, err = x.db.Exec(`INSERT INTO favorites.items(owner_key,id,kind,target_id,canonical_target_id,title,folder_id,revision,created_at)
-   SELECT 'batch',i::text,'course',target,target,'sample',$1,1,now() FROM
+	_, err = x.db.Exec(`INSERT INTO favorites.items(owner_key,id,kind,canonical_target_id,title,folder_id,revision,created_at)
+   SELECT 'batch',i::text,'course',target,'sample',$1,1,now() FROM
    (SELECT i,repeat('n',64)||i::text AS target FROM generate_series(1,300)i) fixture`, folders.Items[0].ID)
 	if err != nil {
 		t.Fatal(err)
